@@ -2,9 +2,9 @@
 
 # FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning
 
-[Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1</sup>, Lingjie Chen<sup>1</sup>, Pinxin Liu<sup>2</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>1</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>6</sup>, Jing Lyu<sup>4</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
+[Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1</sup>, Lingjie Chen<sup>1</sup>, Pinxin Liu<sup>2</sup>, Shentao Yang<sup>2</sup>, Tianxin Wei<sup>3</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>4</sup>, Jing Lyu<sup>2</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
 
-<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>Rhoda AI &nbsp; <sup>3</sup>Google &nbsp; <sup>4</sup>Independent Researcher &nbsp; <sup>5</sup>Amazon &nbsp; <sup>6</sup>UC Berkeley
+<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>Independent Researcher &nbsp; <sup>3</sup>Meta &nbsp; <sup>4</sup>UC Berkeley &nbsp; <sup>5</sup>Amazon
 
 <sup>*</sup>Corresponding authors. Contact: xiyuany4@illinois.edu, lingjie7@illinois.edu, liaozhenyu2004@gmail.com
 
@@ -24,7 +24,7 @@ policy reason in near real time with three components:
 | | Component | What it changes | Effect |
 |---|---|---|---|
 | ① | Efficient-reasoning post-training | fewer tokens per decision | ~0.6× tokens, +4.4 points success on average |
-| ② | Speculative decoding (our drafter) | more tokens per step | 4.06 accepted tokens per step, 3.5× faster decoding |
+| ② | Multi-token prediction (our drafter) | more tokens per step | 4.06 accepted tokens per step, 3.5× faster decoding |
 | ③ | Deployment optimization (TP2 megakernel) | less time per step | 1,000+ TPS per request on 2× B300, 1.9× faster than SGLang |
 
 End to end, thinking time per LIBERO decision drops from 4.3 s (PEAR-27B as published) to 1.3 s.
@@ -33,7 +33,7 @@ End to end, thinking time per LIBERO decision drops from 4.3 s (PEAR-27B as publ
 
 ```
 post_training/         ① efficient-reasoning RL post-training (coming soon)
-speculative_decoding/  ② drafter weights and fine-tuning (coming soon)
+multi_token_prediction/ ② drafter weights and fine-tuning (coming soon)
 deployment/            ③ single-GPU and TP2 megakernel (coming soon)
 docs/              project page (GitHub Pages, served from main /docs)
   index.html       the article
