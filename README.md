@@ -2,9 +2,9 @@
 
 # FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning
 
-Xiyuan Yang<sup>1†</sup>, Lingjie Chen<sup>1†</sup>, Pinxin Liu<sup>2†</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>1,4</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>5</sup>, Jing Lyu<sup>6</sup>, Jianshu Zhang<sup>7</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>8*</sup>
+Xiyuan Yang<sup>1†</sup>, Lingjie Chen<sup>1†</sup>, Pinxin Liu<sup>2†</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>1,4</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>5</sup>, Jing Lyu<sup>6</sup>, Jianshu Zhang<sup>7</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>6*</sup>
 
-<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>University of Rochester &nbsp; <sup>3</sup>The University of Texas at Austin &nbsp; <sup>4</sup>Meta &nbsp; <sup>5</sup>UC Berkeley &nbsp; <sup>6</sup>Independent Researcher &nbsp; <sup>7</sup>Northwestern University &nbsp; <sup>8</sup>Amazon
+<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>University of Rochester &nbsp; <sup>3</sup>The University of Texas at Austin &nbsp; <sup>4</sup>Meta &nbsp; <sup>5</sup>UC Berkeley &nbsp; <sup>6</sup>Independent Researcher &nbsp; <sup>7</sup>Northwestern University
 
 <sup>†</sup>Equal contribution &nbsp; <sup>*</sup>Corresponding authors. Contact: xiyuany4@illinois.edu, lingjie7@illinois.edu, liaozhenyu2004@gmail.com
 
@@ -26,7 +26,7 @@ policy reason in near real time with three components:
 |---|---|---|---|
 | ① | Efficient-reasoning post-training | fewer tokens per decision | ~0.6× tokens, +4.4 points success on average |
 | ② | Multi-token prediction (our drafter) | more tokens per step | 4.06 accepted tokens per step, 3.5× faster decoding |
-| ③ | Deployment optimization (TP2 megakernel) | less time per step | 1,000+ TPS per request on 2× B300, 1.9× faster than SGLang |
+| ③ | Deployment optimization (TP2 megakernel) | less time per step | 1,000+ TPS per request on 2× B300, 1.7× faster than SGLang on average |
 
 End to end, thinking time per LIBERO decision drops from 4.3 s (PEAR-27B as published) to 1.3 s.
 
