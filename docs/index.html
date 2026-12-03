@@ -179,6 +179,7 @@ section h2,section h3,section h3.sub{max-width:none}
 .objt th,.objt td{text-align:left;padding:7px 10px;border-bottom:1px solid #e3e3df;vertical-align:top}
 .objt th{font:600 12px/1.2 'JetBrains Mono',monospace;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
 .objt td:first-child{font-weight:600;white-space:nowrap}
+.obj .objl{margin:4px 0 6px;padding-left:20px;font-size:14px;line-height:1.7}
 </style>
 <script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]] }, svg: { fontCache: "global" } };</script><script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script></head>
 <body>
@@ -249,14 +250,15 @@ section h2,section h3,section h3.sub{max-width:none}
 <figure class="fig" id="f-budget"><figcaption class="ft"><b>Figure 3.</b> Success rate: FlashRobo-27B vs PEAR-27B.</figcaption>
 <div class="plot"><div class="seg" data-for="f-budget"><button data-v="128k" class="on">128k budget</button><button data-v="64k">64k budget</button></div><div class="chart" data-chart="f-budget"></div></div><p class="cap">Success rate at a 128k or 64k generation budget (toggle at top right); green = FlashRobo-27B minus PEAR-27B, in points. Each benchmark has its own y axis (a zigzag marks one that does not start at 0); bars below the axis start are short stubs. Grey bars are published results. π0.5<sup class='cite'>[<a href='#ref-20'>20</a>]</sup>: LIBERO and LIBERO-Pro from<sup class='cite'>[<a href='#ref-1'>1</a>]</sup>, RoboDojo on our two tasks from<sup class='cite'>[<a href='#ref-18'>18</a>]</sup>, RoboLab from<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>. DreamZero<sup class='cite'>[<a href='#ref-19'>19</a>]</sup>: LIBERO from<sup class='cite'>[<a href='#ref-15'>15</a>]</sup>, RoboLab from<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>. ‡ No DreamZero result exists on RoboDojo; the WAM bar is OpenWAM-α<sup class='cite'>[<a href='#ref-21'>21</a>]</sup> on our two tasks<sup class='cite'>[<a href='#ref-18'>18</a>]</sup>. † From<sup class='cite'>[<a href='#ref-16'>16</a>]</sup>, on four selected conditions rather than our four perturbation types. 256k results are in the appendix.</p></figure>
 <p><b>How.</b> A short failed grasp teaches nothing; a short <i>successful</i> one shows which parts of the reasoning can be dropped. The policy makes eight attempts from the same scene; among the successes, the cheapest earns the full reward and longer ones earn less, down to a floor; failures earn zero. Cost counts generated tokens plus a charge per action round, so splitting the same thinking over more turns does not pay. <b>Adapt</b> turns the length pressure on only once more than half of the eight attempts succeed, so a rare, long recovery still earns full reward.</p>
-<div class="obj"><p class="objh"><b>Objective.</b> For each scene the policy samples a group of \(G=8\) episodes \(o_1,\dots,o_G\); \(p\) is the fraction that succeed and \(\mathcal{S}\) the successful ones. An episode's cost counts its generated tokens \(T_i\) plus a fixed charge per action round \(K_i\):</p>
-\[ L_i = T_i + c\,K_i, \qquad r_i = \begin{cases} 1-\lambda(p)\,\bigl(1-\max\bigl(f,\ \frac{\min_{j\in\mathcal{S}} L_j}{L_i}\bigr)\bigr) & \text{if } o_i \text{ succeeds} \\ 0 & \text{otherwise} \end{cases} \qquad \lambda(p)=\min\Bigl(1,\ \max\bigl(0,\ \frac{p-1/2}{1/2}\bigr)\Bigr) \]
-<table class="objt"><tr><th>Group of 8</th><th>Rewards</th><th>What it teaches</th></tr>
-<tr><td>all fail</td><td>all 0: no signal, the group is dropped</td><td>—</td></tr>
-<tr><td>some succeed, \(p \le 1/2\)</td><td>success 1, failure 0 \((\lambda = 0)\)</td><td>succeed at all; a long recovery still earns full reward</td></tr>
-<tr><td>some succeed, \(p > 1/2\)</td><td>failure 0; the cheapest success 1, longer successes less, down to \(f\)</td><td>succeed, and succeed with less</td></tr>
-<tr><td>all succeed</td><td>shortest 1, the others \(\max(f, L_{\min}/L_i)\) \((\lambda = 1)\)</td><td>only efficiency: same success, fewer tokens and rounds</td></tr></table>
-<p class="objh">The rewards are normalised within the group, \(A_i = \bigl(r_i-\operatorname{mean}_j r_j\bigr)/\operatorname{std}_j r_j\), and the policy is updated with PEAR's GRPO objective (clipped policy ratio; groups whose rewards are all equal are dropped). The cheapest success keeps reward 1, longer successes fall towards the floor \(f\), failures get 0, so failing fast never pays. The gate \(\lambda(p)\) is <b>Adapt</b>: no length pressure until more than half of the group succeeds (\(\lambda=0.5\) at 6 of 8, \(\lambda=1\) at 8 of 8).</p></div>
+<div class="obj"><p class="objh"><b>Reward.</b> The policy tries each scene 8 times; \(p\) is the fraction of the 8 that succeed. A failure gets 0. A success \(i\) gets</p>
+\[ r_i = 1 - \lambda(p)\,\Bigl(1 - \max\Bigl(f,\ \frac{L_{\min}}{L_i}\Bigr)\Bigr) \]
+<ul class="objl">
+<li>\(L_i\): the attempt's length, generated tokens plus a fixed cost per action round</li>
+<li>\(L_{\min}\): the length of the shortest success among the 8</li>
+<li>\(\lambda(p)\): how much length counts: 0 while at most half succeed, rising to 1 when all 8 succeed</li>
+<li>\(f\): the floor, 0.6 on LIBERO and 0.75 on RoboDojo</li>
+</ul>
+<p class="objh">So the shortest success always gets 1, and longer successes get less only once the group mostly succeeds, never below \(f\). The rewards are then compared within the 8 (GRPO).</p></div>
 <details class="more-text"><summary>Settings</summary><p>\(c = 900\) tokens per round on LIBERO and 2,500 on RoboDojo; \(f = 0.60\) on LIBERO and 0.75 on RoboDojo. LoRA (rank 64, alpha 128), learning rate \(2\times10^{-5}\), 12 groups of 8 per step, 76 steps on one adapter: steps 1–44 apply the length term to every success (\(\lambda \equiv 1\)), steps 45–76 use the gate \(\lambda(p)\). Training budgets 64k (LIBERO) and 96k (RoboDojo) tokens per episode.</p></details>
 </section>
 
