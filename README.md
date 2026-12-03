@@ -4,6 +4,12 @@
 
 ### Your VLM is a Robot Policy via Real-Time Reasoning
 
+[Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1</sup>, Lingjie Chen<sup>1</sup>, Pinxin Liu<sup>2</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>1</sup>, Xuying Ning<sup>1</sup>, Jing Lyu<sup>4</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
+
+<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>Rhoda AI &nbsp; <sup>3</sup>Google &nbsp; <sup>4</sup>Independent Researcher &nbsp; <sup>5</sup>Amazon
+
+<sup>*</sup>Corresponding authors. Contact: xiyuany4@illinois.edu, lingjie7@illinois.edu, liaozhenyu2004@gmail.com
+
 [![Project page](https://img.shields.io/badge/Project-page-ff5a1f?style=flat-square)](https://xiyuanyang45.github.io/FlashRobo/)
 [![Code](https://img.shields.io/badge/Code-FlashRobo-24292f?style=flat-square&logo=github&logoColor=white)](https://github.com/xiyuanyang45/FlashRobo)
 
@@ -45,9 +51,10 @@ All results are in simulation. Timing comes from replaying recorded episodes at 
 ## Citation
 
 ```bibtex
-@misc{flashrobo2026,
+@misc{yang2026flashrobo,
   title        = {FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning},
-  author       = {FlashRobo Team},
+  author       = {Yang, Xiyuan and Chen, Lingjie and Liu, Pinxin and Yang, Shentao and Wei, Tianxin and
+                  Ning, Xuying and Lyu, Jing and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
   year         = {2026},
   howpublished = {\url{https://xiyuanyang45.github.io/FlashRobo/}},
   note         = {Code: https://github.com/xiyuanyang45/FlashRobo}

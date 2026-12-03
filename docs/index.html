@@ -148,11 +148,26 @@ section h2,section h3,section h3.sub{max-width:none}
 .bib pre{margin:0;font:500 13px/1.6 'JetBrains Mono',monospace;color:var(--ink);white-space:pre}
 .bib .copy{position:absolute;top:10px;right:10px;border:0;border-radius:999px;padding:7px 14px;background:var(--ink);color:#fff;font:600 12px/1 'JetBrains Mono',monospace;cursor:pointer}
 .principles.oss a{background:var(--soft);border-radius:16px;padding:14px 16px}
+.byline{margin:0 0 22px}
+.byline .authors{font-size:17px;line-height:1.8;margin:0 0 4px;color:var(--ink);max-width:none}
+.byline .authors a{color:var(--ink);font-weight:600;text-decoration:none;border-bottom:1.5px solid var(--org)}
+.byline sup{font-size:11px;color:var(--org);font-weight:700;margin-left:1px}
+.byline .au{display:inline-block;white-space:nowrap}
+.byline .affil{font-size:14.5px;color:var(--mut);margin:0;max-width:none;display:flex;flex-wrap:wrap;gap:4px 22px}
+.byline .anote{font-size:13px;color:var(--mut);margin:6px 0 0;max-width:none}
+.byline .anote a{color:var(--mut)}
+.logos{display:flex;align-items:center;flex-wrap:wrap;gap:16px 40px;margin:20px 0 0}
+.logos img{width:auto;opacity:.9}
+.logos .lg-uiuc{height:46px}.logos .lg-rhoda{height:26px}.logos .lg-google{height:28px;margin-top:4px}.logos .lg-amazon{height:27px;margin-top:7px}
 </style></head>
 <body>
 <div class="wrap">
 <h1>FlashRobo:</h1>
 <p class="tagline" id="tagline">Your VLM is a Robot Policy via <em>Real-Time Reasoning</em></p>
+<div class="byline"><p class="authors"><span class="au"><a href="https://xiyuanyang45.github.io/">Xiyuan Yang</a><sup>1</sup></span>, <span class="au">Lingjie Chen<sup>1</sup></span>, <span class="au">Pinxin Liu<sup>2</sup></span>, <span class="au">Shentao Yang<sup>3</sup></span>, <span class="au">Tianxin Wei<sup>1</sup></span>, <span class="au">Xuying Ning<sup>1</sup></span>, <span class="au">Jing Lyu<sup>4</sup></span>, <span class="au">Hanghang Tong<sup>1*</sup></span>, <span class="au">Jingrui He<sup>1*</sup></span>, <span class="au">Zhenyu Liao<sup>5*</sup></span></p>
+<p class="affil"><span class="au"><sup>1</sup>University of Illinois Urbana-Champaign</span><span class="au"><sup>2</sup>Rhoda AI</span><span class="au"><sup>3</sup>Google</span><span class="au"><sup>4</sup>Independent Researcher</span><span class="au"><sup>5</sup>Amazon</span></p>
+<p class="anote"><sup>*</sup>Corresponding authors. Contact: <a href="mailto:xiyuany4@illinois.edu">xiyuany4@illinois.edu</a>, <a href="mailto:lingjie7@illinois.edu">lingjie7@illinois.edu</a>, <a href="mailto:liaozhenyu2004@gmail.com">liaozhenyu2004@gmail.com</a></p>
+<div class="logos"><img class="lg-uiuc" src="assets/logos/uiuc.png" alt="University of Illinois Urbana-Champaign"><img class="lg-rhoda" src="assets/logos/rhoda.svg" alt="Rhoda AI"><img class="lg-google" src="assets/logos/google.svg" alt="Google"><img class="lg-amazon" src="assets/logos/amazon.svg" alt="Amazon"></div></div>
 <div class="links"><a class="lk" href="https://github.com/xiyuanyang45/FlashRobo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Code</a><a class="lk" href="https://xiyuanyang45.github.io/FlashRobo/"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 12h19M12 2.5c2.8 3 2.8 16 0 19M12 2.5c-2.8 3-2.8 16 0 19" fill="none" stroke="currentColor" stroke-width="2"/></svg>Webpage</a><a class="lk" href="#cite"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3h10l4 4v14H5z M15 3v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>BibTeX</a></div>
 <div class="tiles">
   <div><b><i data-fact="hz"></i> Hz</b><span>Policy Frequency with Reasoning</span></div>
@@ -288,9 +303,10 @@ section h2,section h3,section h3.sub{max-width:none}
 </section>
 
 <section id="cite"><h2>Citation</h2>
-<div class="bib"><button type="button" class="copy" onclick="(async b=>{const t=b.nextElementSibling.textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copied';}catch(e){const r=document.createRange();r.selectNodeContents(b.nextElementSibling);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Selected';}setTimeout(()=>b.textContent='Copy',1500);})(this)">Copy</button><pre>@misc{flashrobo2026,
+<div class="bib"><button type="button" class="copy" onclick="(async b=>{const t=b.nextElementSibling.textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copied';}catch(e){const r=document.createRange();r.selectNodeContents(b.nextElementSibling);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Selected';}setTimeout(()=>b.textContent='Copy',1500);})(this)">Copy</button><pre>@misc{yang2026flashrobo,
   title        = {FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning},
-  author       = {FlashRobo Team},
+  author       = {Yang, Xiyuan and Chen, Lingjie and Liu, Pinxin and Yang, Shentao and Wei, Tianxin and
+                  Ning, Xuying and Lyu, Jing and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
   year         = {2026},
   howpublished = {\url{https://xiyuanyang45.github.io/FlashRobo/}},
   note         = {Code: https://github.com/xiyuanyang45/FlashRobo}
