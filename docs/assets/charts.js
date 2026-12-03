@@ -265,17 +265,26 @@
   R['f-bl2'] = host => hbars(host, D.base_lab, { max: 60, gain: true });
   // Figure 7: time per decoding step, SGLang + DFlash (many small kernels) vs the megakernel (one launch)
   R['f-launch'] = host => {
-    const L = D.launch, w = W(host, 640), left = 170, right = 30, max = 9, svg = frame(host, w, 200), x = scale(0, max, left, w - right);
-    xAxis(svg, left, w - right, 150, [0, 2, 4, 6, 8].map(v => ({ v, p: v / max })), v => v + ' ms', 'milliseconds per decoding step (draft + verify)');
-    const rows = [{ m: 'SGLang + DFlash', sub: `~${L.sg_kernels.toLocaleString()} kernels, ${Math.round(L.short10)}% < 10 µs`, parts: [[L.mk_ms, C.pear, 'computation'], [L.sg_ms - L.mk_ms, '#c9ccd0', 'kernel launch + sync overhead']] },
-                  { m: 'FlashRobo megakernel', sub: '1 kernel per step', parts: [[L.mk_ms, C.ours, 'one persistent kernel']] }];
-    rows.forEach((r, i) => { const y = 30 + i * 58; let a = 0;
+    // co-authors 12-03: label "SGLang (with DFlash)" (a "+" read like 4.6 + 3.6), and a brace under its bar with the total
+    const L = D.launch, w = W(host, 640), left = 170, right = 30, max = 9, svg = frame(host, w, 240), x = scale(0, max, left, w - right);
+    xAxis(svg, left, w - right, 192, [0, 2, 4, 6, 8].map(v => ({ v, p: v / max })), v => v + ' ms', 'milliseconds per decoding step (draft + verify)');
+    const mk = L.mk_ms, ov = L.sg_ms - L.mk_ms, tot = L.sg_ms;
+    const rows = [{ m: 'SGLang (with DFlash)', sub: `~${L.sg_kernels.toLocaleString()} kernels, ${Math.round(L.short10)}% < 10 µs`, y: 28, parts: [[mk, C.pear, 'computation'], [ov, '#c9ccd0', 'kernel launch + sync overhead']] },
+                  { m: 'FlashRobo megakernel', sub: '1 kernel per step', y: 128, parts: [[mk, C.ours, 'one persistent kernel']] }];
+    rows.forEach(r => { const y = r.y; let a = 0;
       el('text', { x: left - 10, y: y + 13, 'text-anchor': 'end', class: 'lab' }, svg, r.m);
       el('text', { x: left - 10, y: y + 30, 'text-anchor': 'end', class: 'ax' }, svg, r.sub);
       r.parts.forEach(([v, c, nm], j) => { const rc = el('rect', { x: x(a) + (j ? 2 : 0), y, width: x(a + v) - x(a) - (j ? 2 : 0), height: 30, rx: 4, fill: c }, svg);
         el('text', { x: (x(a) + x(a + v)) / 2, y: y + 20, 'text-anchor': 'middle', class: 'val', fill: j ? C.ink : '#fff', 'font-size': 12.5 }, svg, `${nm} · ${f1(v)} ms`);
         svg.tipOn(rc, `<b>${r.m}</b>: ${nm}, ${f1(v)} ms`); a += v; });
     });
+    // the brace under the SGLang bar: both segments are one step's time, summed
+    const bx0 = x(0), bx1 = x(tot), by = 64, bm = (bx0 + bx1) / 2, bh = 9;
+    el('path', { d: `M${bx0},${by} q0,${bh} ${bh},${bh} L${bm - bh},${by + bh} q${bh},0 ${bh},${bh} q0,-${bh} ${bh},-${bh} L${bx1 - bh},${by + bh} q${bh},0 ${bh},-${bh}`,
+      fill: 'none', stroke: C.ink, 'stroke-width': 1.4 }, svg);
+    el('text', { x: bm, y: by + bh * 2 + 17, 'text-anchor': 'middle', class: 'val', fill: C.ink, 'font-size': 13.5, 'font-weight': 700 }, svg,
+      `total ${f1(mk)} + ${f1(ov)} = ${f1(tot)} ms per step`);
+    el('text', { x: x(mk) + 8, y: 128 + 20, class: 'val', fill: C.ink, 'font-size': 13.5, 'font-weight': 700 }, svg, `total ${f1(mk)} ms per step`);
   };
   R['f-tp'] = host => {
     const w = W(host, 640), h = 210, svg = frame(host, w, h), cfg = [['1 GPU', 1], ['TP2 (measured)', 2], ['TP4 (design)', 4]];
