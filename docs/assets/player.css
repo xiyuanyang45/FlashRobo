@@ -1,0 +1,79 @@
+/* player.css: the demo card's structure; every color, font and radius is a variable a template sets */
+.demo { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.pc-task { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+.pc-task::-webkit-scrollbar { display: none; }
+.pc-tl { flex: none; font: var(--goal-font, 600 14px/1 ui-monospace, monospace); color: var(--goal-label-fg, inherit); font-weight: 700; }
+.pc-goal { flex: none; display: inline-flex; align-items: center; gap: 4px; font: var(--goal-font, 600 14px/1 ui-monospace, monospace);
+  color: var(--goal-fg, inherit); background: var(--goal-bg, transparent); border: var(--goal-border, 1px solid currentColor);
+  border-radius: 999px; padding: 4px 11px 4px 6px; }
+.pc-goal i { font-style: normal; color: var(--goal-arrow, inherit); padding: 0 1px; }
+.pc-ico { width: 24px; height: 24px; object-fit: contain; object-position: center; display: block; flex: none; }  /* every icon in the same square, scaled to fit, centred (user 12-02) */
+.pc { background: var(--card-bg); color: var(--card-fg); border: var(--card-border, 0); border-radius: var(--radius, 16px);
+  padding: var(--pad, 12px); display: flex; flex-direction: column; gap: var(--gap, 10px); box-shadow: var(--shadow, none);
+  backdrop-filter: var(--card-blur, none); -webkit-backdrop-filter: var(--card-blur, none); min-width: 0; }
+.pc-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pc-h { font: var(--label-font, 600 11px/1 ui-monospace, monospace); letter-spacing: .1em; text-transform: uppercase; color: var(--label-fg, inherit); }
+.pc-cams { display: grid; grid-template-columns: 1fr 1fr; gap: var(--cam-gap, 8px); }
+.pc-cam { position: relative; min-width: 0; }
+.pc-cam video { width: 100%; aspect-ratio: var(--cam-aspect, 10 / 9); object-fit: cover;  /* user 12-03: LIBERO squares lose 5% top and bottom */ display: block; border-radius: var(--cam-radius, 10px); background: var(--cam-bg, #000); }
+.pc-lab { position: absolute; left: 8px; bottom: 8px; font: var(--camlab-font, 600 11px/1 ui-monospace, monospace); padding: 5px 9px;
+  border-radius: 999px; background: var(--camlab-bg, rgba(0,0,0,.62)); color: var(--camlab-fg, #fff); }
+.pc-speed { display: flex; gap: 2px; padding: 3px; border-radius: 999px;
+  background: var(--speed-bg); box-shadow: var(--speed-shadow, 0 2px 10px rgba(0,0,0,.25)); }
+.pc-speed button { font: 600 12px/1 var(--mono, ui-monospace, monospace); color: var(--speed-fg); background: transparent;
+  border: 0; border-radius: 999px; padding: 6px 11px; cursor: pointer; }
+.pc-speed button.on { background: var(--speed-on-bg); color: var(--speed-on-fg); }
+.pc-reason { display: flex; flex-direction: column; overflow: hidden; height: var(--reason-h, 142px);  /* reasoning 3 lines + JSON 2 lines (user 12-02) */
+ 
+  background: var(--reason-bg); border: var(--reason-border, 0); border-radius: var(--reason-radius, 12px); }
+.pc-rh { display: flex; align-items: center; gap: 12px; padding: 11px 14px 0; }
+.pc-rbar { flex: 1; height: 3px; border-radius: 3px; background: var(--rbar-track, rgba(128,128,128,.28)); overflow: hidden; }
+.pc-rbar i { display: block; height: 100%; width: 0; background: var(--rbar-fill, #2fbf71); border-radius: 3px; }
+.pc-text { flex: 1; min-height: 0; overflow: hidden; padding: 6px 14px 4px; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--reason-font, 400 12.5px/1.55 ui-monospace, monospace); color: var(--reason-fg);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px); mask-image: linear-gradient(to bottom, transparent 0, #000 32px); }
+.pc-json { margin: 0; padding: 6px 14px 8px; min-height: 3em; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--json-font, 500 12px/1.5 ui-monospace, monospace); color: var(--json-fg); background: var(--json-bg);
+  border-top: var(--json-border, 0); opacity: 0; transition: opacity .2s; }
+.pc-json.on { opacity: 1; }
+.pc-json .jk { color: var(--json-key); } .pc-json .jn { color: var(--json-num); } .pc-json .jp { color: var(--json-punc); }
+.pc-json .js { color: var(--json-str, var(--json-fg)); }
+.pc-pills { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pc-l, .pc-r { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill { border-radius: 999px; padding: 6px 12px; white-space: nowrap; font: var(--pill-font, 500 12px/1 ui-monospace, monospace);
+  font-variant-numeric: tabular-nums; border: var(--pill-border, 0); }
+.pill b { font-weight: 700; display: inline-block; text-align: right; }
+.p-tps b { min-width: 3.4em; } .p-hz b, .p-avg b { min-width: 2.2em; } .p-rs b, .p-ex b { min-width: 1.3em; }
+.p-tps { background: var(--tps-bg); color: var(--tps-fg); }
+.p-hz { background: var(--hz-bg); color: var(--hz-fg); }
+.p-avg { background: var(--avg-bg); color: var(--avg-fg); }
+.p-rs { background: var(--rs-bg); color: var(--rs-fg); }
+.p-ex { background: var(--ex-bg); color: var(--ex-fg); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--grid-gap, 28px); }
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+#demo-loader { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; font: var(--label-font, 600 12px/1 ui-monospace, monospace);
+  letter-spacing: .08em; text-transform: uppercase; color: var(--label-fg, inherit); transition: opacity .4s; }
+#demo-loader i { flex: 1; max-width: 320px; height: 3px; border-radius: 3px; background: var(--rbar-track, rgba(128,128,128,.28)); overflow: hidden; }
+#demo-loader b { display: block; height: 100%; width: 0; background: var(--rbar-fill, #2fbf71); transition: width .15s; }
+#demo-loader em { font-style: normal; min-width: 3em; }
+#demo-loader.done { opacity: 0; height: 0; margin: 0; overflow: hidden; }
+.demos-loading .pc-cams video { opacity: .35; }
+
+/* RoboLab: two cameras side by side (squares); RoboDojo: the head camera large on the left, the two wrists stacked on the right */
+.env-robolab { --cam-aspect: 10 / 9; }  /* 16:9 cameras centre-cropped to 10:9: the same height as LIBERO's (user 12-03) */
+.env-robodojo { --cam-aspect: 4 / 3; }
+.pc-cams.cams-3 { grid-template-columns: 2fr 1fr; grid-template-rows: auto auto; }
+.pc-cams.cams-3 .pc-cam:first-child { grid-row: span 2; }
+.pc-cams { container-type: inline-size; }
+/* three cameras fill the same box as two 10:9 cameras: head = 0.9 (w - gap) / 2 high, each wrist half of that minus the gap */
+.pc-cams.cams-3 .pc-cam video { aspect-ratio: auto; height: calc((100cqw - var(--cam-gap, 8px)) * 0.225 - var(--cam-gap, 8px) / 2); }
+.pc-cams.cams-3 .pc-cam:first-child video { height: calc((100cqw - var(--cam-gap, 8px)) * 0.45); }
+/* RoboDojo: same box height; its longer two-arm JSON takes the room of one reasoning line (user 12-03: equal card heights) */
+.demo-loader { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; font: var(--label-font, 600 12px/1 ui-monospace, monospace);
+  letter-spacing: .08em; text-transform: uppercase; color: var(--label-fg, inherit); transition: opacity .4s; }
+.demo-loader i { flex: 1; max-width: 320px; height: 3px; border-radius: 3px; background: var(--rbar-track, rgba(128,128,128,.28)); overflow: hidden; }
+.demo-loader b { display: block; height: 100%; width: 0; background: var(--rbar-fill, #2fbf71); transition: width .15s; }
+.demo-loader em { font-style: normal; min-width: 3em; }
+.demo-loader.done { opacity: 0; height: 0; margin: 0; overflow: hidden; }
+details.demos-loading .pc-cams video { opacity: .35; }
