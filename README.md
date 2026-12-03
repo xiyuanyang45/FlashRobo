@@ -28,14 +28,28 @@ End to end, thinking time per LIBERO decision drops from 4.3 s (PEAR-27B as publ
 ## Repository layout
 
 ```
+post_training/         ① efficient-reasoning RL post-training (coming soon)
+speculative_decoding/  ② drafter weights and fine-tuning (coming soon)
+deployment/            ③ single-GPU and TP2 megakernel (coming soon)
 docs/              project page (GitHub Pages, served from main /docs)
   index.html       the article
   appendix.html    full 64k / 128k / 256k results
   assets/          charts, demo player, recorded demo episodes
 ```
 
-Code for the three components (post-training recipe, drafter fine-tuning, TP2 megakernel) will be added here.
 
 ## Notes
 
 All results are in simulation. Timing comes from replaying recorded episodes at measured decoding speeds on 2× B300.
+
+## Citation
+
+```bibtex
+@misc{flashrobo2026,
+  title        = {FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning},
+  author       = {FlashRobo Team},
+  year         = {2026},
+  howpublished = {\url{https://xiyuanyang45.github.io/FlashRobo/}},
+  note         = {Code: https://github.com/xiyuanyang45/FlashRobo}
+}
+```
