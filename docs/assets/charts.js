@@ -258,11 +258,12 @@
       el('text', { x: X(300) + 8, y: Y(ys[ys.length - 1]) + (k === 'ours' ? -6 : 12), class: 'lab', fill: C[k] }, svg, n);
     });
   };
-  R['f-bl'] = host => hbars(host, D.base_libero, { max: 100 });
+  // user 12-03: each axis fitted to its bars (not 0-100), so the gaps read at a glance; the axis title says where it starts
+  R['f-bl'] = host => hbars(host, D.base_libero, { min: 60, max: 100, ticks: [60, 70, 80, 90, 100], label: 'success rate (%), axis starts at 60' });
   R['f-ba'] = host => hbars(host, D.base_align, { max: 100 });
-  R['f-bp'] = host => hbars(host, D.base_pro, { max: 100, gain: true });
+  R['f-bp'] = host => hbars(host, D.base_pro, { min: 45, max: 66, ticks: [45, 50, 55, 60, 65], label: 'success rate (%), axis starts at 45', gain: true });
   R['f-bpt'] = host => hbars(host, D.pro_task, { max: 100, fmt: v => v < 1 ? v.toFixed(2) : f1(v) });
-  R['f-bl2'] = host => hbars(host, D.base_lab, { max: 60, gain: true });
+  R['f-bl2'] = host => hbars(host, D.base_lab, { min: 20, max: 35, ticks: [20, 25, 30, 35], label: 'success rate (%), axis starts at 20', gain: true });
   // Figure 7: time per decoding step, SGLang + DFlash (many small kernels) vs the megakernel (one launch)
   R['f-launch'] = host => {
     // co-authors 12-03: label "SGLang (with DFlash)" (a "+" read like 4.6 + 3.6), and a brace under its bar with the total
