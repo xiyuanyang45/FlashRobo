@@ -10,6 +10,7 @@
 
 [![Project page](https://img.shields.io/badge/Project-page-ff5a1f?style=flat-square)](https://xiyuanyang45.github.io/FlashRobo/)
 [![Code](https://img.shields.io/badge/Code-FlashRobo-24292f?style=flat-square&logo=github&logoColor=white)](https://github.com/xiyuanyang45/FlashRobo)
+[![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-FlashRobo--27B-ffb000?style=flat-square)](https://huggingface.co/DCTR/FlashRobo-27B)
 
 **A 27B vision-language model that reasons in plain language before every move, at 1.0–1.8 decisions per second.**
 
