@@ -265,31 +265,27 @@ section h2,section h3,section h3.sub{max-width:none}
 <div class="plot"><div class="chart" data-chart="f-e2e"></div></div><p class="cap">Generated tokens per second per request, end to end, on the same 2× B300 with the same NVFP4 model; the range spans the four benchmarks' replays. The top row is an estimate, not a measurement: plain SGLang without a draft model was not run on B300, so we divide the SGLang (with DFlash) speed by the 3.4–3.5× that DFlash gives over plain decoding on 2× H100 (TP2, measured).</p></figure>
 <figure class="fig" id="f-ctx"><figcaption class="ft"><b>Figure 9.</b> Decoding speed vs context length.</figcaption>
 <div class="plot"><div class="chart" data-chart="f-ctx"></div></div><p class="cap">TP2 megakernel on 2× B300, by benchmark (each with its measured acceptance length); dots: measured every 2k tokens up to 64k (no measurements beyond); dashed lines: fit of step time = a + b × context.</p></figure>
-<p><b>Design in detail.</b> Inside the one launch, the target model's layers and the draft run back to back (Figure 10); across GPUs, each holds half of every layer's attention heads and MLP columns and exchanges partial sums after each layer (Figure 11).</p>
-<figure class="fig" id="f-step"><figcaption class="ft"><b>Figure 10.</b> One decoding step on 2× B300.</figcaption>
-<div class="plot"><div class="chart" data-chart="f-step"></div></div><p class="cap">One launch verifies a block of draft tokens: 3.19 ms in the 27B target model and 0.53 ms in the draft.</p></figure>
-<figure class="fig" id="f-tp"><figcaption class="ft"><b>Figure 11.</b> How the step is split across 1, 2 and 4 GPUs.</figcaption>
-<div class="plot"><div class="chart" data-chart="f-tp"></div></div><p class="cap">TP2 is what we measured; TP4 follows the same rule (each GPU keeps a quarter of the heads and columns and exchanges partial sums with three peers) and is not yet measured.</p></figure>
+<p><b>Design in detail.</b> One launch runs the 27B target model (3.19 ms) and the draft (0.53 ms) back to back; on two GPUs each holds half of every layer's attention heads and MLP columns and swaps partial sums with the other over NVLink after each layer.</p>
 </section>
 
 <section id="pear"><h2>3 End-to-End Time Analysis</h2>
-<figure class="fig" id="f-water"><figcaption class="ft"><b>Figure 12.</b> Where the speed-up comes from.</figcaption>
+<figure class="fig" id="f-water"><figcaption class="ft"><b>Figure 10.</b> Where the speed-up comes from.</figcaption>
 <div class="plot"><div class="chart" data-chart="f-water"></div></div><p class="cap">Seconds of thinking per LIBERO decision, adding one component at a time; the time to the first token (0.3 s) is the same for both and left out. The baseline is PEAR-27B<sup class='cite'>[<a href='#ref-1'>1</a>]</sup> at its published speed (747 tok/s on a GB300, with DFlash2 and its megakernel). The speculative-decoding step is an estimate (PEAR's speed scaled by the acceptance length); the other steps use measured speeds.</p></figure>
-<figure class="fig" id="f-hz"><figcaption class="ft"><b>Figure 13.</b> Decisions per second, with reasoning.</figcaption>
+<figure class="fig" id="f-hz"><figcaption class="ft"><b>Figure 11.</b> Decisions per second, with reasoning.</figcaption>
 <div class="plot"><div class="chart" data-chart="f-hz"></div></div><p class="cap">Rounds per second of first token + thinking, averaged over all rounds; LIBERO and RoboDojo, where we have both models' rounds. PEAR-27B<sup class='cite'>[<a href='#ref-1'>1</a>]</sup> at its published 747 tok/s; FlashRobo-27B at the measured megakernel speed.</p></figure>
-<p>Against PEAR-27B's own optimised deployment (GB300, megakernel, DFlash2), the three components stack up: thinking time per LIBERO decision drops from <b>4.3 s to 1.3 s</b> (3.4× less, Figure 12), and FlashRobo-27B makes <b>2.9× more decisions per second</b> on LIBERO and <b>2.2× more</b> on RoboDojo (Figure 13).</p>
+<p>Against PEAR-27B's own optimised deployment (GB300, megakernel, DFlash2), the three components stack up: thinking time per LIBERO decision drops from <b>4.3 s to 1.3 s</b> (3.4× less, Figure 10), and FlashRobo-27B makes <b>2.9× more decisions per second</b> on LIBERO and <b>2.2× more</b> on RoboDojo (Figure 11).</p>
 </section>
 
 <section id="baselines"><h2>4 Generalization Analysis</h2>
-<p>All results in this section use a 128k generation budget; PEAR-27B and FlashRobo-27B are our own runs, π0.5 is the published number. π0.5 is trained on LIBERO demonstrations and stays ahead on the training tasks (Figure 14). <b>As soon as the task changes, the picture flips</b>: on LIBERO-Pro FlashRobo-27B reaches 63.6%, <b>+10.3 points over π0.5</b> and +1.0 over PEAR-27B (Figure 15); on RoboLab, with an arm and tasks it never saw, it reaches 33.3%, <b>+5.3 over π0.5</b> and +1.6 over PEAR-27B (Figure 16).</p>
+<p>All results in this section use a 128k generation budget; PEAR-27B and FlashRobo-27B are our own runs, π0.5 is the published number. π0.5 is trained on LIBERO demonstrations and stays ahead on the training tasks (Figure 12). <b>As soon as the task changes, the picture flips</b>: on LIBERO-Pro FlashRobo-27B reaches 63.6%, <b>+10.3 points over π0.5</b> and +1.0 over PEAR-27B (Figure 13); on RoboLab, with an arm and tasks it never saw, it reaches 33.3%, <b>+5.3 over π0.5</b> and +1.6 over PEAR-27B (Figure 14).</p>
 <h3><span class="bchip s-fit">Fit</span> On the training tasks</h3>
-<figure class="fig" id="f-bl"><figcaption class="ft"><b>Figure 14.</b> LIBERO.</figcaption>
+<figure class="fig" id="f-bl"><figcaption class="ft"><b>Figure 12.</b> LIBERO.</figcaption>
 <div class="plot"><div class="chart" data-chart="f-bl"></div></div><p class="cap">π0.5 as reported in the PEAR paper<sup class='cite'>[<a href='#ref-1'>1</a>]</sup>; PEAR-27B (2,000 episodes) and FlashRobo-27B (4,000 episodes, two repeats) are our runs.</p></figure>
 <h3><span class="bchip s-unseen">Unseen Tasks</span> New instructions in familiar scenes</h3>
-<figure class="fig" id="f-bp"><figcaption class="ft"><b>Figure 15.</b> LIBERO-Pro, mean of four perturbations.</figcaption>
+<figure class="fig" id="f-bp"><figcaption class="ft"><b>Figure 13.</b> LIBERO-Pro, mean of four perturbations.</figcaption>
 <div class="plot"><div class="chart" data-chart="f-bp"></div></div><p class="cap">π0.5 as reported in the PEAR paper<sup class='cite'>[<a href='#ref-1'>1</a>]</sup> (2,000 episodes per perturbation); PEAR-27B (1,600 episodes) and FlashRobo-27B (3,200 episodes) are our runs on the same four perturbations. The green numbers are FlashRobo-27B's gain over each.</p></figure>
 <h3><span class="bchip s-ood">Unseen Arm + Unseen Tasks</span> RoboLab</h3>
-<figure class="fig" id="f-bl2"><figcaption class="ft"><b>Figure 16.</b> RoboLab-120, zero-shot.</figcaption>
+<figure class="fig" id="f-bl2"><figcaption class="ft"><b>Figure 14.</b> RoboLab-120, zero-shot.</figcaption>
 <div class="plot"><div class="chart" data-chart="f-bl2"></div></div><p class="cap">A Franka + Robotiq arm and 120 tasks that none of our training saw. π0.5 from the RoboLab leaderboard<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>; PEAR-27B (120 episodes) and FlashRobo-27B (240 episodes) are our runs. The green numbers are FlashRobo-27B's gain over each.</p></figure>
 </section>
 
