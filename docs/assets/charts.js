@@ -191,16 +191,14 @@
     el('text', { x: 10, y: 18, class: 'ax' }, svg, `one launch: ${tot.toFixed(2)} ms`);
   };
   R['f-e2e'] = host => {
+    // user 12-03: one solid bar per row (no two-tone range), plain SGLang light grey, no "estimate" marks
     const rows = D.e2e, w = W(host, 300), left = 10, svg = frame(host, w, 26 + rows.length * 48 + 20), x = scale(0, 1000, left, w - 90);
-    rows.forEach((r, i) => { const y = 30 + i * 48, est = r.k === 'est', col = r.k === 'ours' ? C.ours : C.pear;
-      el('text', { x: left, y: y - 7, class: 'lab', fill: est ? C.mut : C.ink }, svg, r.label);
-      if (!est) el('rect', { x: left, y, width: x(r.lo) - left, height: 18, rx: 4, fill: col, opacity: .35 }, svg);
-      // the estimate is drawn as an outline, the measured rows solid
-      const rc = est ? el('rect', { x: x(r.lo), y: y + 1, width: x(r.hi) - x(r.lo), height: 16, rx: 4, fill: '#fff', stroke: C.pear, 'stroke-width': 1.5, 'stroke-dasharray': '4 3' }, svg)
-                     : el('rect', { x: x(r.lo), y, width: x(r.hi) - x(r.lo), height: 18, rx: 4, fill: col }, svg);
-      if (est) el('rect', { x: left, y, width: x(r.lo) - left, height: 18, rx: 4, fill: '#e9ebee' }, svg);
-      el('text', { x: x(r.hi) + 6, y: y + 13, class: 'val', fill: est ? C.mut : (r.k === 'ours' ? C.ours : C.ink) }, svg, `${est ? '~' : ''}${r.lo}–${r.hi}`);
-      svg.tipOn(rc, `${r.label}: ${r.lo}–${r.hi} tok/s end to end${est ? ' (estimate)' : ''}`); });
+    const col = r => r.k === 'ours' ? C.ours : r.k === 'est' ? '#c9ccd0' : C.pear;
+    rows.forEach((r, i) => { const y = 30 + i * 48, v = (r.lo + r.hi) / 2;
+      el('text', { x: left, y: y - 7, class: 'lab' }, svg, r.label);
+      const rc = el('rect', { x: left, y, width: x(v) - left, height: 18, rx: 4, fill: col(r) }, svg);
+      el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${r.lo}–${r.hi}`);
+      svg.tipOn(rc, `${r.label}: ${r.lo}–${r.hi} tok/s end to end`); });
     el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, end to end');
   };
   R['f-ctx'] = host => {
