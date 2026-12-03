@@ -61,8 +61,8 @@
     // user 12-03: three bars so both speed-ups are visible: PEAR without acceleration (BF16, no draft model, no custom
     // kernels: the speed that the measured factors 3.5x and 1.7x imply), PEAR's published deployment, FlashRobo
     const r = D.round, rows = [
-      { m: 'PEAR, no acceleration', parts: [r.pear_tok / r.raw_tps, r.exec], k: 'pear' },
-      { m: 'PEAR, published deployment', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
+      { m: 'PEAR', parts: [r.pear_tok / r.raw_tps, r.exec], k: 'pear' },
+      { m: 'PEAR, accelerated', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
       { m: 'FlashRobo', parts: [r.ours_tok / r.ours_tps, r.exec], k: 'ours' }];
     const think = rows.map(q => q.parts[0]);
     const w = W(host, 640), left = 205, right = 150, h = 190, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
