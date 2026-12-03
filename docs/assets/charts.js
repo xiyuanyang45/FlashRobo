@@ -160,8 +160,9 @@
         if (side > 0) el('text', { x: xb + bw / 2 + (t.getComputedTextLength() || 30) / 2 + 5, y: yv - 7, class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 15, 'font-weight': 800 }, svg,
           `${d >= 0 ? '+' : '−'}${f1(Math.abs(d))}`);
       });
-      const cx = x0 + L + inner / 2 + 4;
-      el('rect', { x: cx - 40, y: bottom + 10, width: 80, height: 4, rx: 2, fill: C[b.scen] }, svg);
+      // the test-setting strip spans the whole panel (user 12-03), the name centred under it
+      const cx = x0 + L + (pw - L) / 2;
+      el('rect', { x: x0 + L, y: bottom + 10, width: pw - L, height: 4, rx: 2, fill: C[b.scen] }, svg);
       el('text', { x: cx, y: bottom + 32, 'text-anchor': 'middle', class: 'lab' }, svg, b.name);
     });
   };
@@ -238,9 +239,10 @@
       svg.tipOn(rc, `<b>${s.label}</b><br>${f2(s.s)} s · ${s.note}`); });
   };
   R['f-hz'] = host => {
-    const rows = D.hz, w = W(host, 640), left = 130, right = 70, rh = 56, h = 20 + rows.length * rh + 40, max = 1, x = scale(0, max, left, w - right), svg = frame(host, w, h);
-    xAxis(svg, left, w - right, 20 + rows.length * rh, [0, .25, .5, .75, 1].map(v => ({ v, p: v })), v => v, 'decisions per second (first token + thinking)');
-    rows.forEach((r, i) => { const b = BN[r.b], y = 20 + i * rh;
+    const rows = D.hz, w = W(host, 640), left = 130, right = 70, rh = 56, T0 = 40, h = T0 + rows.length * rh + 40, max = 1, x = scale(0, max, left, w - right), svg = frame(host, w, h);
+    keyTR(svg, host, w, 16, [[OURS, C.ours, 'box'], [PEARN, C.pear, 'box']]);  // user 12-03: the figure needs a legend
+    xAxis(svg, left, w - right, T0 + rows.length * rh, [0, .25, .5, .75, 1].map(v => ({ v, p: v })), v => v, 'decisions per second (first token + thinking)');
+    rows.forEach((r, i) => { const b = BN[r.b], y = T0 + i * rh;
       el('rect', { x: 0, y: y + 4, width: 6, height: 42, rx: 3, fill: C[b.scen] }, svg); el('text', { x: 14, y: y + 29, class: 'lab' }, svg, b.name);
       [['PEAR-27B', r.pear, 'pear'], ['FlashRobo-27B', r.ours, 'ours']].forEach(([n, v, k], j) => { const rc = el('rect', { x: left, y: y + 4 + j * 22, width: x(v) - left, height: 18, rx: 4, fill: C[k] }, svg);
         el('text', { x: x(v) + 6, y: y + 17 + j * 22, class: 'val', fill: k === 'ours' ? C.ours : C.ink }, svg, f2(v) + ' Hz'); svg.tipOn(rc, `<b>${n}</b> · ${b.name}: ${f2(v)} decisions / s`); }); });
