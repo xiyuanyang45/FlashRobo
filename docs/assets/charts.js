@@ -51,7 +51,7 @@
       el('text', { x: x(r.v) + 6, y: y + 15, class: 'val', fill: r.k === 'ours' ? C.ours : C.ink }, svg, fmt(r.v) + unit);
       svg.tipOn(bar, `<b>${r.m}</b>: ${fmt(r.v)}${unit}<br>${r.src || ''}`);
       // user 12-03: how much Ours exceeds each comparator, green and bold right of our value
-      if (gain && r.k === 'ours') { const g = rows.filter(o => o !== r).map(o => `${r.v - o.v >= 0 ? '+' : '−'}${f1(Math.abs(r.v - o.v))} vs ${o.m}`).join('   ');
+      if (gain && r.k === 'ours') { const g = rows.filter(o => o !== r).map(o => `${r.v - o.v >= 0 ? '+' : '−'}${f1(Math.abs(r.v - o.v))} pp vs ${o.m}`).join('   ');
         el('text', { x: x(r.v) + 62, y: y + 15, class: 'val', fill: '#15803d', 'font-size': 14, 'font-weight': 800 }, svg, g); }
     });
   }
@@ -111,7 +111,7 @@
   // Fig 2: tokens per episode, PEAR-27B -> FlashRobo-27B, one row per benchmark; only the token ratio is labelled (user 12-03)
   R['f-tok'] = (host, budget = '128k') => {
     const T = D.tok[budget], ids = ['libero', 'dojo', 'pro', 'lab'];
-    const w = W(host, 640), left = 130, right = 90, rh = 46, top = 34, h = top + ids.length * rh + 44;
+    const w = W(host, 640), left = 130, right = 140, rh = 46, top = 34, h = top + ids.length * rh + 44;  // room for "0.74× tokens"
     // adaptive axis (user 12-03): from the 10k below the smallest value to the 10k above the largest
     const vals = ids.flatMap(id => T[id]), step = (Math.max(...vals) - Math.min(...vals) > 90 || w < 900) ? 20 : 10;
     const lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = lo + Math.ceil((Math.max(...vals) - lo) / step) * step;
@@ -130,7 +130,7 @@
       const o = el('circle', { cx: x(to), cy: y, r: 7, fill: C.ours, stroke: '#fff', 'stroke-width': 2 }, svg);
       svg.tipOn(p, `<b>${PEARN}</b> · ${b.name}<br>${f1(tp)}k tokens per episode`);
       svg.tipOn(o, `<b>${OURS}</b> · ${b.name}<br>${f1(to)}k tokens per episode`);
-      el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: C.ours, 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}×`);
+      el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: C.ours, 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`);
     });
   };
 
@@ -164,7 +164,7 @@
         const t = el('text', { x: xb + bw / 2, y: yv - 7, 'text-anchor': 'middle', class: 'val', fill: side === 0 ? C.mut : C.ink, 'font-size': side === 0 ? 11 : 12.5 }, svg, f1(v) + note);
         svg.tipOn(rc, `<b>${nm}</b> · ${b.name}${side ? ` · ${budget} budget` : ''}: ${f1(v)}%${note ? ' (see caption)' : ''}${below ? ' (below this axis start)' : ''}`);
         if (side > 0) el('text', { x: xb + bw / 2 + (t.getComputedTextLength() || 30) / 2 + 5, y: yv - 7, class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 15, 'font-weight': 800 }, svg,
-          `${d >= 0 ? '+' : '−'}${f1(Math.abs(d))}`);
+          `${d >= 0 ? '+' : '−'}${f1(Math.abs(d))} pp`);
       });
       // the test-setting strip spans the whole panel (user 12-03), the name centred under it
       const cx = x0 + L + (pw - L) / 2;
