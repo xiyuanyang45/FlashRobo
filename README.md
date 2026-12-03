@@ -24,7 +24,7 @@ policy reason in near real time with three components:
 
 | | Component | What it changes | Effect |
 |---|---|---|---|
-| ① | Efficient-reasoning post-training | fewer tokens per decision | ~0.6× tokens, +4.4 points success on average |
+| ① | Efficient-reasoning post-training | fewer tokens per decision | 0.58× tokens, +4.4 pp success on average |
 | ② | Multi-token prediction (our drafter) | more tokens per step | 4.06 accepted tokens per step, 3.5× faster decoding |
 | ③ | Deployment optimization (TP2 megakernel) | less time per step | 1,000+ TPS per request on 2× B300, 1.7× faster than SGLang on average |
 
