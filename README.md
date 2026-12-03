@@ -41,10 +41,10 @@ End to end, thinking time per LIBERO decision drops from 4.3 s (PEAR-27B as publ
 ## Repository layout
 
 ```
-post_training/         ① efficient-reasoning RL post-training (coming soon)
-multi_token_prediction/ ② drafter weights and fine-tuning (coming soon)
-deployment/            ③ single-GPU and TP2 megakernel (coming soon)
-docs/              project page (GitHub Pages, served from main /docs)
+1_post_training/            ① efficient-reasoning RL post-training (coming soon)
+2_multi_token_prediction/   ② drafter weights and fine-tuning (coming soon)
+3_deployment/               ③ single-GPU and TP2 megakernel (coming soon)
+docs/                       project page (GitHub Pages, served from main /docs)
   index.html       the article
   appendix.html    full 64k / 128k / 256k results
   assets/          charts, demo player, recorded demo episodes
