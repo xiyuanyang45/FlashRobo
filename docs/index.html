@@ -259,7 +259,7 @@ section h2,section h3,section h3.sub{max-width:none}
 <li>\(f\): the floor, 0.6 on LIBERO and 0.75 on RoboDojo</li>
 </ul>
 <p class="objh">So the shortest success always gets 1, and longer successes get less only once the group mostly succeeds, never below \(f\). The rewards are then compared within the 8 (GRPO).</p></div>
-<details class="more-text"><summary>Settings</summary><p>\(c = 900\) tokens per round on LIBERO and 2,500 on RoboDojo; \(f = 0.60\) on LIBERO and 0.75 on RoboDojo. LoRA (rank 64, alpha 128), learning rate \(2\times10^{-5}\), 12 groups of 8 per step, 76 steps on one adapter: steps 1–44 apply the length term to every success (\(\lambda \equiv 1\)), steps 45–76 use the gate \(\lambda(p)\). Training budgets 64k (LIBERO) and 96k (RoboDojo) tokens per episode.</p></details>
+<details class="more-text"><summary>Settings</summary><p>\(c = 900\) tokens per round on LIBERO and 2,500 on RoboDojo; \(f = 0.60\) on LIBERO and 0.75 on RoboDojo. LoRA (rank 64, alpha 128), learning rate \(2\times10^{-5}\), 12 groups of 8 per step, 76 steps on one adapter. Training budgets 64k (LIBERO) and 96k (RoboDojo) tokens per episode.</p></details>
 </section>
 
 <section id="draft"><h3 class="sub">2.2 Multi-Token Prediction: 4.06 Tokens per Step, 3.5× Faster Decoding</h3>
