@@ -178,7 +178,7 @@
       el('text', { x: x + cw / 2, y: y(ys[i]) - 6, 'text-anchor': 'middle', class: 'val' }, svg, fmt(ys[i]) + unit);
       el('text', { x: x + cw / 2, y: bottom + 16, 'text-anchor': 'middle', class: 'ax' }, svg, xl); svg.tipOn(rc, tip(i));
     });
-    if (label) el('text', { x: left, y: 12, class: 'ax' }, svg, label);
+    // Lingjie 12-03: no small title inside the plot; the figure title already says what is shown
   }
   R['f-alctx'] = host => vbars(host, D.al_ctx.x, D.al_ctx.y, { max: 5, label: 'accepted tokens per step, by prompt length', tip: i => `${D.al_ctx.x[i]}: ${f2(D.al_ctx.y[i])} over ${D.al_ctx.n[i].toLocaleString()} rounds` });
   R['f-dsp'] = host => vbars(host, D.draft_speedup.x, D.draft_speedup.y, { max: 4, unit: '×', label: 'decoding speed-up over autoregressive, by prompt length', tip: i => `${D.draft_speedup.x[i]}: ${f2(D.draft_speedup.y[i])}×` });
