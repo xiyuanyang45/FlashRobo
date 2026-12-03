@@ -175,6 +175,10 @@ section h2,section h3,section h3.sub{max-width:none}
 .obj mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden;margin:10px 0!important}
 .obj mjx-container[display="true"]{font-size:115%}
 .logos .lg-nu{height:20px}.byline .aff-nu{height:12px;border-radius:2px}
+.objt{border-collapse:collapse;width:100%;margin:8px 0 10px;font-size:13.5px}
+.objt th,.objt td{text-align:left;padding:7px 10px;border-bottom:1px solid #e3e3df;vertical-align:top}
+.objt th{font:600 12px/1.2 'JetBrains Mono',monospace;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.objt td:first-child{font-weight:600;white-space:nowrap}
 </style>
 <script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]] }, svg: { fontCache: "global" } };</script><script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script></head>
 <body>
@@ -247,8 +251,13 @@ section h2,section h3,section h3.sub{max-width:none}
 <p><b>How.</b> A short failed grasp teaches nothing; a short <i>successful</i> one shows which parts of the reasoning can be dropped. The policy makes eight attempts from the same scene; among the successes, the cheapest earns the full reward and longer ones earn less, down to a floor; failures earn zero. Cost counts generated tokens plus a charge per action round, so splitting the same thinking over more turns does not pay. <b>Adapt</b> turns the length pressure on only once more than half of the eight attempts succeed, so a rare, long recovery still earns full reward.</p>
 <div class="obj"><p class="objh"><b>Objective.</b> For each scene the policy samples a group of \(G=8\) episodes \(o_1,\dots,o_G\); \(p\) is the fraction that succeed and \(\mathcal{S}\) the successful ones. An episode's cost counts its generated tokens \(T_i\) plus a fixed charge per action round \(K_i\):</p>
 \[ L_i = T_i + c\,K_i, \qquad r_i = \begin{cases} 1-\lambda(p)\,\bigl(1-\max\bigl(f,\ \frac{\min_{j\in\mathcal{S}} L_j}{L_i}\bigr)\bigr) & \text{if } o_i \text{ succeeds} \\ 0 & \text{otherwise} \end{cases} \qquad \lambda(p)=\min\Bigl(1,\ \max\bigl(0,\ \frac{p-1/2}{1/2}\bigr)\Bigr) \]
+<table class="objt"><tr><th>Group of 8</th><th>Rewards</th><th>What it teaches</th></tr>
+<tr><td>all fail</td><td>all 0: no signal, the group is dropped</td><td>—</td></tr>
+<tr><td>some succeed, \(p \le 1/2\)</td><td>success 1, failure 0 \((\lambda = 0)\)</td><td>succeed at all; a long recovery still earns full reward</td></tr>
+<tr><td>some succeed, \(p > 1/2\)</td><td>failure 0; the cheapest success 1, longer successes less, down to \(f\)</td><td>succeed, and succeed with less</td></tr>
+<tr><td>all succeed</td><td>shortest 1, the others \(\max(f, L_{\min}/L_i)\) \((\lambda = 1)\)</td><td>only efficiency: same success, fewer tokens and rounds</td></tr></table>
 <p class="objh">The rewards are normalised within the group, \(A_i = \bigl(r_i-\operatorname{mean}_j r_j\bigr)/\operatorname{std}_j r_j\), and the policy is updated with PEAR's GRPO objective (clipped policy ratio; groups whose rewards are all equal are dropped). The cheapest success keeps reward 1, longer successes fall towards the floor \(f\), failures get 0, so failing fast never pays. The gate \(\lambda(p)\) is <b>Adapt</b>: no length pressure until more than half of the group succeeds (\(\lambda=0.5\) at 6 of 8, \(\lambda=1\) at 8 of 8).</p></div>
-<details class="more-text"><summary>Settings</summary><p>\(c = 900\) tokens per round on LIBERO and 2,500 on RoboDojo; \(f = 0.60\) on LIBERO and 0.75 on RoboDojo. LoRA (rank 64, alpha 128), learning rate \(2\times10^{-5}\), 12 groups of 8 per step, 76 steps; steps 1–44 apply the length term to every success, steps 45–76 use the gate \(\lambda(p)\). Training budgets 64k (LIBERO) and 96k (RoboDojo) tokens per episode.</p></details>
+<details class="more-text"><summary>Settings</summary><p>\(c = 900\) tokens per round on LIBERO and 2,500 on RoboDojo; \(f = 0.60\) on LIBERO and 0.75 on RoboDojo. LoRA (rank 64, alpha 128), learning rate \(2\times10^{-5}\), 12 groups of 8 per step, 76 steps on one adapter: steps 1–44 apply the length term to every success (\(\lambda \equiv 1\)), steps 45–76 use the gate \(\lambda(p)\). Training budgets 64k (LIBERO) and 96k (RoboDojo) tokens per episode.</p></details>
 </section>
 
 <section id="draft"><h3 class="sub">2.2 Multi-Token Prediction: 4.06 Tokens per Step, 3.5× Faster Decoding</h3>
