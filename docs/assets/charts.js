@@ -40,14 +40,14 @@
   const niceTicks = (hi, n) => { const step = [1, 2, 2.5, 5, 10, 20, 25, 50, 100].find(s => hi / s <= n) || 100; const out = []; for (let v = 0; v <= hi + 1e-9; v += step) out.push(v); return out; };
 
   // horizontal bars: rows [{m, v, k, src}], value axis 0..max
-  function hbars(host, rows, { max, unit = '%', fmt = f1, label = 'success rate (%)', left = 190, gain = false }) {
+  function hbars(host, rows, { max, min = 0, ticks = null, unit = '%', fmt = f1, label = 'success rate (%)', left = 190, gain = false }) {
     const w = W(host, 520), rh = 34, top = 14, right = gain ? 300 : 70, h = top + rows.length * rh + 44;
-    const svg = frame(host, w, h), x = scale(0, max, left, w - right);
-    xAxis(svg, left, w - right, top + rows.length * rh, niceTicks(max, 5).map(v => ({ v, p: v / max })), v => v, label);
+    const svg = frame(host, w, h), x = scale(min, max, left, w - right);
+    xAxis(svg, left, w - right, top + rows.length * rh, (ticks || niceTicks(max, 5)).map(v => ({ v, p: (v - min) / (max - min) })), v => v, label);
     rows.forEach((r, i) => {
       const y = top + i * rh + 6, col = C[r.k] || C.base;
       el('text', { x: left - 10, y: y + 15, 'text-anchor': 'end', class: 'lab' }, svg, r.m);
-      const bar = el('rect', { x: left, y, width: Math.max(2, x(r.v) - left), height: 22, rx: 4, fill: col }, svg);
+      const bar = el('rect', { x: left, y, width: Math.max(2, x(Math.max(min, r.v)) - left), height: 22, rx: 4, fill: col }, svg);
       el('text', { x: x(r.v) + 6, y: y + 15, class: 'val', fill: r.k === 'ours' ? C.ours : C.ink }, svg, fmt(r.v) + unit);
       svg.tipOn(bar, `<b>${r.m}</b>: ${fmt(r.v)}${unit}<br>${r.src || ''}`);
       // user 12-03: how much Ours exceeds each comparator, green and bold right of our value
@@ -130,34 +130,44 @@
 
   // Fig 3: success rate, grouped bars per benchmark (PEAR-27B grey, FlashRobo-27B orange), budget toggle (user 12-03: bars, not lines)
   R['f-budget'] = (host, budget = '128k') => {
-    const ids = ['libero', 'dojo', 'pro', 'lab'], V = D.vla || [], w = W(host, 640), left = 58, right = 10, top = 12, bottom = 260, h = bottom + 50, svg = frame(host, w, h);
-    const vmax = Math.max(...ids.flatMap(id => D.succ[budget][id].concat(V.map(v => v.v[id] || 0)))), TOP = vmax > 80 ? 100 : 80;
-    // user 12-03: gridlines from 20 (not 0-100); the bars stand on 10 so a 20.0 bar still shows; 100 only when a VLA bar needs it
-    const vmin = Math.min(...ids.flatMap(id => D.succ[budget][id].concat(V.map(v => v.v[id]).filter(v => v != null)))), LO = Math.max(0, Math.min(10, Math.floor(vmin) - 4)), y = scale(LO, TOP, bottom, top + 10), gw = (w - left - right) / ids.length, n = 2 + V.length, bw = Math.min(V.length ? 46 : 64, gw * (V.length ? 0.18 : 0.28)), gap = 4;
-    for (let v = 20; v <= TOP; v += 20) { el('line', { x1: left, x2: w - right, y1: y(v), y2: y(v), stroke: C.rule }, svg); el('text', { x: left - 8, y: y(v) + 4, 'text-anchor': 'end', class: 'ax' }, svg, v); }
-    el('line', { x1: left, x2: w - right, y1: bottom, y2: bottom, stroke: '#c9ccd0' }, svg);
-    const ym = (top + bottom) / 2; el('text', { x: 14, y: ym, transform: `rotate(-90 14 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, 'success rate (%)');
+    // co-author 12-03: one y axis per benchmark, starting just below PEAR-27B / ours so the gain is visible; a reference
+    // bar below the axis start is drawn as a short stub with its value, and a zigzag on the axis marks the cut
+    const ids = ['libero', 'dojo', 'pro', 'lab'], V = D.vla || [], w = W(host, 640), top = 48, bottom = 262, h = bottom + 50, svg = frame(host, w, h);
     keyTR(svg, host, w, 21, [[OURS, C.ours, 'box'], [PEARN, C.pear, 'box']].concat(V.map(v => [v.name, v.col, 'box'])));
+    const ym = (top + bottom) / 2; el('text', { x: 10, y: ym, transform: `rotate(-90 10 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, 'success rate (%)');
+    const L = 30, gap = 16, x00 = 22, pw = (w - x00 - 6 - gap * (ids.length - 1)) / ids.length;
     ids.forEach((id, i) => {
-      const b = BN[id], cx = left + gw * (i + 0.5), [sp, so] = D.succ[budget][id], d = so - sp, x0s = cx - (n * bw + (n - 1) * gap) / 2;
-      // reference bars first (VLA / WAM, budget-independent), then PEAR-27B, then ours on the right
+      const b = BN[id], x0 = x00 + i * (pw + gap), [sp, so] = D.succ[budget][id], d = so - sp;
+      const refs = V.map(v => v.v[id]).filter(v => v != null);
+      const lo = Math.max(0, Math.floor((Math.min(sp, so) - 12) / 5) * 5);
+      const hi = Math.min(100, Math.ceil((Math.max(sp, so, ...refs.filter(v => v >= lo)) + 6) / 5) * 5);
+      const step = [2, 5, 10, 20].find(st => (hi - lo) / st <= 5) || 20, y = scale(lo, hi, bottom, top);
+      for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) {
+        el('line', { x1: x0 + L, x2: x0 + pw, y1: y(v), y2: y(v), stroke: C.rule }, svg);
+        if (!(lo > 0 && v === lo)) el('text', { x: x0 + L - 5, y: y(v) + 4, 'text-anchor': 'end', class: 'ax' }, svg, v);
+      }
+      el('line', { x1: x0 + L, x2: x0 + pw, y1: bottom, y2: bottom, stroke: '#c9ccd0' }, svg);
+      if (lo > 0) el('path', { d: `M${x0 + L - 8},${bottom + 2} l3,-5 l3,5 l3,-5 l3,5`, fill: 'none', stroke: C.mut, 'stroke-width': 1.3 }, svg);
+      // bars sit left in the panel so the green gain right of our value stays inside it
+      const inner = pw - L - 8, bw = Math.min(40, inner * 0.17), g4 = 4, x0s = x0 + L + 8;
       const bars = V.map(v => [v.name, v.v[id], v.col, 0, v.note[id] || '']).concat([[PEARN, sp, C.pear, -1, ''], [OURS, so, C.ours, 1, '']]);
       bars.forEach(([nm, v, c, side, note], j) => {
-        const x0 = x0s + j * (bw + gap);
-        if (v == null) { el('text', { x: x0 + bw / 2, y: bottom - 6, 'text-anchor': 'middle', class: 'ax', 'font-size': 10 }, svg, 'n/a'); return; }
-        const yv = y(Math.max(LO, v)), rc = el('rect', { x: x0, y: yv, width: bw, height: bottom - yv, rx: 4, fill: c }, svg);
-        const t = el('text', { x: x0 + bw / 2, y: yv - 8, 'text-anchor': 'middle', class: 'val', fill: side === 0 ? C.mut : C.ink, 'font-size': side === 0 ? 11 : 12.5 }, svg, f1(v) + note);
-        svg.tipOn(rc, `<b>${nm}</b> · ${b.name}${side ? ` · ${budget} budget` : ''}: ${f1(v)}%${note ? ' (different episode set)' : ''}`);
-        // the difference sits right of our value: green and bold when we are ahead, plain ink when behind (user 12-03)
-        if (side > 0) el('text', { x: x0 + bw / 2 + (t.getComputedTextLength() || 30) / 2 + 6, y: yv - 8, class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 15, 'font-weight': 800 }, svg,
+        const xb = x0s + j * (bw + g4);
+        if (v == null) { el('text', { x: xb + bw / 2, y: bottom - 6, 'text-anchor': 'middle', class: 'ax', 'font-size': 10 }, svg, 'n/a'); return; }
+        const below = v < lo, yv = below ? bottom - 6 : y(v), rc = el('rect', { x: xb, y: yv, width: bw, height: bottom - yv, rx: 3, fill: c }, svg);
+        const t = el('text', { x: xb + bw / 2, y: yv - 7, 'text-anchor': 'middle', class: 'val', fill: side === 0 ? C.mut : C.ink, 'font-size': side === 0 ? 11 : 12.5 }, svg, f1(v) + note);
+        svg.tipOn(rc, `<b>${nm}</b> · ${b.name}${side ? ` · ${budget} budget` : ''}: ${f1(v)}%${note ? ' (see caption)' : ''}${below ? ' (below this axis start)' : ''}`);
+        if (side > 0) el('text', { x: xb + bw / 2 + (t.getComputedTextLength() || 30) / 2 + 5, y: yv - 7, class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 15, 'font-weight': 800 }, svg,
           `${d >= 0 ? '+' : '−'}${f1(Math.abs(d))}`);
       });
+      const cx = x0 + L + inner / 2 + 4;
       el('rect', { x: cx - 40, y: bottom + 10, width: 80, height: 4, rx: 2, fill: C[b.scen] }, svg);
       el('text', { x: cx, y: bottom + 32, 'text-anchor': 'middle', class: 'lab' }, svg, b.name);
     });
   };
 
-  R['f-al'] = host => hbars(host, D.al.map(a => ({ m: a.label, v: a.v, k: a.k === 'ours' ? 'ours' : 'pear', src: '' })), { max: 5, unit: '', fmt: f2, label: 'accepted tokens per verification step', left: 360 });
+
+  R['f-al'] = host => hbars(host, D.al.map(a => ({ m: a.label, v: a.v, k: a.k === 'ours' ? 'ours' : 'pear', src: '' })), { min: 3, max: 4.25, ticks: [3, 3.25, 3.5, 3.75, 4, 4.25], unit: '', fmt: f2, label: 'accepted tokens per verification step (axis starts at 3)', left: 360 });
 
   function vbars(host, xs, ys, { max, fmt = f2, unit = '', label, col = C.ours, tip = i => '' }) {
     const w = W(host, 300), h = 230, left = 34, bottom = 190, svg = frame(host, w, h), y = scale(0, max, bottom, 20), bw = (w - left - 10) / xs.length;
@@ -257,7 +267,7 @@
   R['f-launch'] = host => {
     const L = D.launch, w = W(host, 640), left = 170, right = 30, max = 9, svg = frame(host, w, 200), x = scale(0, max, left, w - right);
     xAxis(svg, left, w - right, 150, [0, 2, 4, 6, 8].map(v => ({ v, p: v / max })), v => v + ' ms', 'milliseconds per decoding step (draft + verify)');
-    const rows = [{ m: 'SGLang + DFlash', sub: `~${L.sg_kernels.toLocaleString()} kernels, ${Math.round(L.short10)}% < 10 µs`, parts: [[L.mk_ms, C.pear, 'the math (as in one kernel)'], [L.sg_ms - L.mk_ms, '#c9ccd0', 'launch, sync, host gaps']] },
+    const rows = [{ m: 'SGLang + DFlash', sub: `~${L.sg_kernels.toLocaleString()} kernels, ${Math.round(L.short10)}% < 10 µs`, parts: [[L.mk_ms, C.pear, 'computation'], [L.sg_ms - L.mk_ms, '#c9ccd0', 'kernel launch + sync overhead']] },
                   { m: 'FlashRobo megakernel', sub: '1 kernel per step', parts: [[L.mk_ms, C.ours, 'one persistent kernel']] }];
     rows.forEach((r, i) => { const y = 30 + i * 58; let a = 0;
       el('text', { x: left - 10, y: y + 13, 'text-anchor': 'end', class: 'lab' }, svg, r.m);

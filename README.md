@@ -4,9 +4,9 @@
 
 ### Your VLM is a Robot Policy via Real-Time Reasoning
 
-[Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1</sup>, Lingjie Chen<sup>1</sup>, Pinxin Liu<sup>2</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>1</sup>, Xuying Ning<sup>1</sup>, Jing Lyu<sup>4</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
+[Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1</sup>, Lingjie Chen<sup>1</sup>, Pinxin Liu<sup>2</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>1</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>6</sup>, Jing Lyu<sup>4</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
 
-<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>Rhoda AI &nbsp; <sup>3</sup>Google &nbsp; <sup>4</sup>Independent Researcher &nbsp; <sup>5</sup>Amazon
+<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>Rhoda AI &nbsp; <sup>3</sup>Google &nbsp; <sup>4</sup>Independent Researcher &nbsp; <sup>5</sup>Amazon &nbsp; <sup>6</sup>UC Berkeley
 
 <sup>*</sup>Corresponding authors. Contact: xiyuany4@illinois.edu, lingjie7@illinois.edu, liaozhenyu2004@gmail.com
 
@@ -54,7 +54,7 @@ All results are in simulation. Timing comes from replaying recorded episodes at 
 @misc{yang2026flashrobo,
   title        = {FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning},
   author       = {Yang, Xiyuan and Chen, Lingjie and Liu, Pinxin and Yang, Shentao and Wei, Tianxin and
-                  Ning, Xuying and Lyu, Jing and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
+                  Ning, Xuying and Li, Yuejia and Lyu, Jing and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
   year         = {2026},
   howpublished = {\url{https://xiyuanyang45.github.io/FlashRobo/}},
   note         = {Code: https://github.com/xiyuanyang45/FlashRobo}
