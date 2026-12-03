@@ -58,11 +58,15 @@
 
   const R = {};
   R['f-round'] = host => {
+    // user 12-03: three bars so both speed-ups are visible: PEAR without acceleration (BF16, no draft model, no custom
+    // kernels: the speed that the measured factors 3.5x and 1.7x imply), PEAR's published deployment, FlashRobo
     const r = D.round, rows = [
-      { m: 'PEAR', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },  // user 12-03: no first-token segment (0.3 s, the same for both)
+      { m: 'PEAR, no acceleration', parts: [r.pear_tok / r.raw_tps, r.exec], k: 'pear' },
+      { m: 'PEAR, published deployment', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
       { m: 'FlashRobo', parts: [r.ours_tok / r.ours_tps, r.exec], k: 'ours' }];
-    const w = W(host, 640), left = 100, right = 90, h = 150, max = 6, x = scale(0, max, left, w - right), svg = frame(host, w, h);
-    xAxis(svg, left, w - right, 110, [0, 1, 2, 3, 4, 5, 6].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds per decision round');
+    const think = rows.map(q => q.parts[0]);
+    const w = W(host, 640), left = 205, right = 150, h = 190, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
+    xAxis(svg, left, w - right, 150, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds per decision round');
     const names = ['thinking', 'executing the move'];
     rows.forEach((row, i) => {
       const y = 28 + i * 40; let a = 0;
@@ -72,7 +76,9 @@
         const rc = el('rect', { x: x(a) + (j ? 1 : 0), y, width: Math.max(1, x(a + p) - x(a) - (j ? 1 : 0)), height: 26, rx: 4, fill }, svg);
         svg.tipOn(rc, `<b>${row.m}</b> · ${names[j]}: ${f2(p)} s`); a += p;
       });
-      el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s');
+      const t = el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s');
+      if (i === 2) el('text', { x: x(a) + 58, y: y + 17, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg,
+        `thinking ${Math.round(think[0] / think[2])}× / ${f1(think[1] / think[2])}× less`);
     });
     keyTR(svg, host, w, 15, [['PEAR thinking', C.pear, 'box'], ['FlashRobo thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
   };
