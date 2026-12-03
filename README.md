@@ -1,8 +1,6 @@
 <div align="center">
 
-# FlashRobo
-
-### Your VLM is a Robot Policy via Real-Time Reasoning
+# FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning
 
 [Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1</sup>, Lingjie Chen<sup>1</sup>, Pinxin Liu<sup>2</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>1</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>6</sup>, Jing Lyu<sup>4</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
 
