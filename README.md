@@ -2,11 +2,11 @@
 
 # FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning
 
-[Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1</sup>, Lingjie Chen<sup>1</sup>, Pinxin Liu<sup>2</sup>, Shentao Yang<sup>2</sup>, Tianxin Wei<sup>3</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>4</sup>, Jing Lyu<sup>2</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
+[Xiyuan Yang](https://xiyuanyang45.github.io/)<sup>1†</sup>, Lingjie Chen<sup>1†</sup>, Pinxin Liu<sup>2†</sup>, Shentao Yang<sup>2</sup>, Tianxin Wei<sup>3</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>4</sup>, Jing Lyu<sup>2</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>5*</sup>
 
 <sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>Independent Researcher &nbsp; <sup>3</sup>Meta &nbsp; <sup>4</sup>UC Berkeley &nbsp; <sup>5</sup>Amazon
 
-<sup>*</sup>Corresponding authors. Contact: xiyuany4@illinois.edu, lingjie7@illinois.edu, liaozhenyu2004@gmail.com
+<sup>†</sup>Equal contribution &nbsp; <sup>*</sup>Corresponding authors. Contact: xiyuany4@illinois.edu, lingjie7@illinois.edu, liaozhenyu2004@gmail.com
 
 [![Project page](https://img.shields.io/badge/Project-page-ff5a1f?style=flat-square)](https://xiyuanyang45.github.io/FlashRobo/)
 [![Code](https://img.shields.io/badge/Code-FlashRobo-24292f?style=flat-square&logo=github&logoColor=white)](https://github.com/xiyuanyang45/FlashRobo)
