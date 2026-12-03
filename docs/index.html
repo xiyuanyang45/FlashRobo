@@ -170,7 +170,12 @@ section h2,section h3,section h3.sub{max-width:none}
 .byline .anote .ast.sp{margin-left:22px}
 .links .lk .hf{font-size:16px;line-height:1}
 .logos .lg-rochester{height:30px}.logos .lg-utaustin{height:34px}.byline .aff-ut{height:10px;vertical-align:.75em}
-</style></head>
+.obj{background:#f6f6f4;border-radius:16px;padding:14px 20px;margin:14px 0 6px}
+.obj .objh{margin:6px 0;max-width:none}
+.obj mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden;margin:10px 0!important}
+.obj mjx-container[display="true"]{font-size:115%}
+</style>
+<script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]] }, svg: { fontCache: "global" } };</script><script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script></head>
 <body>
 <div class="wrap">
 <h1>FlashRobo:</h1>
@@ -239,7 +244,10 @@ section h2,section h3,section h3.sub{max-width:none}
 <figure class="fig" id="f-budget"><figcaption class="ft"><b>Figure 3.</b> Success rate: FlashRobo-27B vs PEAR-27B.</figcaption>
 <div class="plot"><div class="seg" data-for="f-budget"><button data-v="128k" class="on">128k budget</button><button data-v="64k">64k budget</button></div><div class="chart" data-chart="f-budget"></div></div><p class="cap">Success rate at a 128k or 64k generation budget (toggle at top right); green = FlashRobo-27B minus PEAR-27B, in points. Each benchmark has its own y axis (a zigzag marks one that does not start at 0); bars below the axis start are short stubs. Grey bars are published results. π0.5<sup class='cite'>[<a href='#ref-20'>20</a>]</sup>: LIBERO and LIBERO-Pro from<sup class='cite'>[<a href='#ref-1'>1</a>]</sup>, RoboDojo on our two tasks from<sup class='cite'>[<a href='#ref-18'>18</a>]</sup>, RoboLab from<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>. DreamZero<sup class='cite'>[<a href='#ref-19'>19</a>]</sup>: LIBERO from<sup class='cite'>[<a href='#ref-15'>15</a>]</sup>, RoboLab from<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>. ‡ No DreamZero result exists on RoboDojo; the WAM bar is OpenWAM-α<sup class='cite'>[<a href='#ref-21'>21</a>]</sup> on our two tasks<sup class='cite'>[<a href='#ref-18'>18</a>]</sup>. † From<sup class='cite'>[<a href='#ref-16'>16</a>]</sup>, on four selected conditions rather than our four perturbation types. 256k results are in the appendix.</p></figure>
 <p><b>How.</b> A short failed grasp teaches nothing; a short <i>successful</i> one shows which parts of the reasoning can be dropped. The policy makes eight attempts from the same scene; among the successes, the cheapest earns the full reward and longer ones earn less, down to a floor; failures earn zero. Cost counts generated tokens plus a charge per action round, so splitting the same thinking over more turns does not pay. <b>Adapt</b> turns the length pressure on only once more than half of the eight attempts succeed, so a rare, long recovery still earns full reward.</p>
-<details class="more-text"><summary>Reward details</summary><p>Effective length = generated tokens + 900 per action round (LIBERO) or 2,500 (RoboDojo). A successful attempt earns (shortest successful effective length / its own), floored at 0.60 on LIBERO and 0.75 on RoboDojo, with the length term scaled by the group's success rate (half strength at 6 of 8, full at 8 of 8). Adapt76 continues the step-44 LoRA adapter for 32 updates; training budgets 64k (LIBERO) and 96k (RoboDojo).</p></details>
+<div class="obj"><p class="objh"><b>Objective.</b> For each scene the policy samples a group of \(G=8\) episodes \(o_1,\dots,o_G\); \(p\) is the fraction that succeed and \(\mathcal{S}\) the successful ones. An episode's cost counts its generated tokens \(T_i\) plus a fixed charge per action round \(K_i\):</p>
+\[ L_i = T_i + c\,K_i, \qquad r_i = \begin{cases} 1-\lambda(p)\,\bigl(1-\max\bigl(f,\ \frac{\min_{j\in\mathcal{S}} L_j}{L_i}\bigr)\bigr) & \text{if } o_i \text{ succeeds} \\ 0 & \text{otherwise} \end{cases} \qquad \lambda(p)=\min\Bigl(1,\ \max\bigl(0,\ \frac{p-1/2}{1/2}\bigr)\Bigr) \]
+<p class="objh">The rewards are normalised within the group, \(A_i = \bigl(r_i-\operatorname{mean}_j r_j\bigr)/\operatorname{std}_j r_j\), and the policy is updated with PEAR's GRPO objective (clipped policy ratio; groups whose rewards are all equal are dropped). The cheapest success keeps reward 1, longer successes fall towards the floor \(f\), failures get 0, so failing fast never pays. The gate \(\lambda(p)\) is <b>Adapt</b>: no length pressure until more than half of the group succeeds (\(\lambda=0.5\) at 6 of 8, \(\lambda=1\) at 8 of 8).</p></div>
+<details class="more-text"><summary>Settings</summary><p>\(c = 900\) tokens per round on LIBERO and 2,500 on RoboDojo; \(f = 0.60\) on LIBERO and 0.75 on RoboDojo. LoRA (rank 64, alpha 128), learning rate \(2\times10^{-5}\), 12 groups of 8 per step, 76 steps; steps 1–44 apply the length term to every success, steps 45–76 use the gate \(\lambda(p)\). Training budgets 64k (LIBERO) and 96k (RoboDojo) tokens per episode.</p></details>
 </section>
 
 <section id="draft"><h3 class="sub">2.2 Multi-Token Prediction: 4.06 Tokens per Step, 3.5× Faster Decoding</h3>
