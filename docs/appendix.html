@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>FlashRobo appendix</title><link rel="icon" href="assets/logos/favicon.svg" type="image/svg+xml"><link rel="icon" href="assets/logos/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="assets/logos/apple-touch-icon.png"><link rel="stylesheet" href="assets/fonts/t5.css"><link rel="stylesheet" href="assets/player.css"><link rel="stylesheet" href="assets/motion.css"><style>
+<title>FlashRobo appendix</title><meta name="description" content="FlashRobo appendix: full results at every generation budget, extra figures and limitations."><meta name="theme-color" content="#15171a"><link rel="icon" href="assets/logos/favicon.svg" type="image/svg+xml"><link rel="icon" href="assets/logos/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="assets/logos/apple-touch-icon.png"><script>document.documentElement.classList.add('fx-js');addEventListener('load',()=>setTimeout(()=>{if(!window.FX)document.documentElement.classList.remove('fx-js')},300));</script><link rel="stylesheet" href="assets/fonts/t5.css"><link rel="stylesheet" href="assets/player.css"><style>
 :root{--ink:#15171a;--bg:#fff;--fg:var(--ink);--mut:#5c5c5c;--org:#ff5a1f;
 --task-font:700 18px/1.25 'Space Grotesk',sans-serif;--task-fg:var(--ink);--mono:'JetBrains Mono',monospace;
 --card-bg:var(--ink);--card-fg:#f2f2f2;--radius:22px;--pad:12px;
@@ -199,15 +199,15 @@ details.capd>.cap,details.capd>.pnote{margin-top:8px}
 .principles p{color:var(--ink)}
 /* user 12-04: the FlashRobo logo replaces the "FlashRobo:" title; 1.16em of the title's size = the old title's width */
 h1.brand{line-height:0;margin-bottom:calc(12px - .19em)}h1.brand img{display:block;height:1.16em;width:auto;max-width:100%;margin-left:-.08em}  /* the SVG's own left and bottom padding */
-</style>
+</style><link rel="stylesheet" href="assets/theme.css">
 <script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]] }, svg: { fontCache: "global" } };</script><script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script></head>
 <body><div class="wrap"><p class="back"><a href="./">← Back to the article</a></p><h1 class="small">FlashRobo: Appendix</h1>
 <p class="lede">The same comparisons as Figures 2 and 3 with a third generation budget, 256k tokens per episode, where neither model is cut short; and every number behind the figures.</p>
 <section><h2>A1 Tokens per Episode at 64k, 128k and 256k</h2>
-<figure class="fig" id="f-tok"><figcaption class="ft"><b>Figure A1.</b> Average tokens per episode: FlashRobo-27B vs PEAR-27B.</figcaption>
+<figure class="fig" id="f-tok"><figcaption class="ft"><b>Figure A1.</b> Average tokens per episode: FlashRobo-27B vs PEAR-27B.<span class="dir dn" title="lower values are better">↓ lower is better</span></figcaption>
 <div class="plot"><div class="seg" data-for="f-tok"><button data-v="64k">64k budget</button><button data-v="128k">128k budget</button><button data-v="256k" class="on">256k budget</button></div><div class="chart" data-chart="f-tok"></div></div><details class="capd"><summary>Details</summary><p class="cap">Generated tokens per episode, failures included; the label is FlashRobo-27B's tokens as a fraction of PEAR-27B's. At 256k FlashRobo-27B still writes 0.47–0.63× the tokens of PEAR-27B.</p></details></figure></section>
 <section><h2>A2 Success Rate at 64k, 128k and 256k</h2>
-<figure class="fig" id="f-budget"><figcaption class="ft"><b>Figure A2.</b> Average success rate: FlashRobo-27B vs PEAR-27B.</figcaption>
+<figure class="fig" id="f-budget"><figcaption class="ft"><b>Figure A2.</b> Average success rate: FlashRobo-27B vs PEAR-27B.<span class="dir up" title="higher values are better">↑ higher is better</span></figcaption>
 <div class="plot"><div class="seg" data-for="f-budget"><button data-v="64k">64k budget</button><button data-v="128k">128k budget</button><button data-v="256k" class="on">256k budget</button></div><div class="chart" data-chart="f-budget"></div></div><details class="capd"><summary>Details</summary><p class="cap">With room to think as long as it wants, PEAR-27B catches up: LIBERO 72.5 vs 74.5, LIBERO-Pro 63.4 vs 63.7, RoboDojo 72.6 vs 69.5 (paired −3.0 [−9.1, +3.0], not significant; FlashRobo-27B = run r3, the canonical one of three), RoboLab 36.7 vs 35.4. Grey reference bars as in Figure 3.</p></details></figure></section>
 <section><h2>A3 All Numbers</h2><p class="cap">Success rate (%) and generated tokens per episode (thousands) for each benchmark and budget.</p><div class="tbl" id="appx-table"></div></section>
 <section><h2>A4 "46% vs 2%": RoboDojo Tasks Finished within 30 Seconds</h2>
@@ -218,4 +218,4 @@ h1.brand{line-height:0;margin-bottom:calc(12px - .19em)}h1.brand img{display:blo
     t.style.fontSize = '40px'; const n = t.getBoundingClientRect().width; if (n) t.style.fontSize = (40 * w / n) + 'px'; };
   fit(); window.addEventListener('resize', fit); if (document.fonts) document.fonts.ready.then(fit); })();
 document.addEventListener('DOMContentLoaded', () => { const hz = Object.values(window.EPS || {}).filter(e => (!e.suite || e.suite.startsWith('LIBERO')) && !/^cmp_/.test(e.id || '')).map(e => window.epStats(e).avg);
-  document.querySelectorAll('[data-fact="hz"]').forEach(x => { x.textContent = hz.length ? Math.min(...hz).toFixed(1) + '–' + Math.max(...hz).toFixed(1) : ''; }); });</script><script src="assets/motion.js"></script></body></html>
+  document.querySelectorAll('[data-fact="hz"]').forEach(x => { x.textContent = hz.length ? Math.min(...hz).toFixed(1) + '–' + Math.max(...hz).toFixed(1) : ''; }); });</script><script src="assets/theme.js"></script></body></html>
