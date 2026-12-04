@@ -81,7 +81,7 @@
       const t = el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s');
       if (i === 2) {  // user 12-03: only the speed-up over plain PEAR, "14× faster" in bold
         const g = el('text', { x: x(a) + 22, y: y + 17, class: 'lab', fill: '#15803d' }, svg);
-        el('tspan', { 'font-weight': 800 }, g, `${Math.round(think[0] / think[2])}× faster`);
+        el('tspan', { style: 'font-weight:800' }, g, `${Math.round(think[0] / think[2])}× faster`);
         el('tspan', { 'font-weight': 500 }, g, ' than plain Qwen3.8-27B (PEAR)'); }
     });
     keyTR(svg, host, w, 15, [['Qwen3.8-27B (PEAR) thinking', C.pear, 'box'], ['FlashRobo-27B thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
@@ -134,7 +134,7 @@
       const o = el('circle', { cx: x(to), cy: y, r: 7, fill: C.ours, stroke: '#fff', 'stroke-width': 2 }, svg);
       svg.tipOn(p, `<b>${PEARN}</b> · ${b.name}<br>${f1(tp)}k tokens per episode`);
       svg.tipOn(o, `<b>${OURS}</b> · ${b.name}<br>${f1(to)}k tokens per episode`);
-      el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: '#15803d', 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`).setAttribute('font-weight', 800);
+      el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: '#15803d', 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`).style.fontWeight = '800';
     });
   };
 
@@ -209,7 +209,7 @@
       el('text', { x: left, y: y - 7, class: 'lab' }, svg, r.label);
       const rc = el('rect', { x: left, y, width: x(v) - left, height: 18, rx: 4, fill: col(r) }, svg);
       const vt = el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${r.lo}–${r.hi}`);
-      if (r.k === 'ours') { const b = rows.find(o => o.k === 'base'), sp = (r.lo + r.hi) / (b.lo + b.hi);  // user 12-03: the gain, green bold
+      if (r.k === 'ours') { const sp = r.sp;  // user 12-03: the gain, green bold (1.7x = mean of the four per-benchmark ratios, as in the text)
         el('text', { x: x(v) + 14 + (vt.getComputedTextLength() || 60), y: y + 13, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, `${f1(sp)}× faster`); }
       svg.tipOn(rc, `${r.label}: ${r.lo}–${r.hi} tok/s end to end`); });
     el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, end to end (higher is better)');
@@ -247,7 +247,7 @@
       if (prev) el('rect', { x: x(s.s), y, width: x(prev) - x(s.s), height: 24, rx: 4, fill: C.ours, opacity: .18 }, svg);
       const rc = el('rect', { x: left, y, width: x(s.s) - left, height: 24, rx: 4, fill: col }, svg);
       const vt = el('text', { x: x(prev || s.s) + 8, y: y + 16, class: 'val' }, svg, `${f2(s.s)} s`);
-      if (i) el('tspan', { fill: '#15803d', 'font-weight': 800 }, vt, `  ${(WT[0].s / s.s).toFixed(1)}×`);  // user 12-03: the speed-up, green bold
+      if (i) el('tspan', { fill: '#15803d', style: 'font-weight:800' }, vt, `  ${(WT[0].s / s.s).toFixed(1)}×`);  // user 12-03: the speed-up, green bold
       svg.tipOn(rc, `<b>${s.label}</b><br>${f2(s.s)} s · ${s.note}`); });
   };
   R['f-hz'] = host => {
