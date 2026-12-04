@@ -25,7 +25,7 @@ policy reason in near real time with three components:
 | | Component | What it changes | Effect |
 |---|---|---|---|
 | ① | Efficient-reasoning post-training | fewer tokens per decision | 0.58× tokens, +4.4 pp success on average |
-| ② | Multi-token prediction (our drafter) | more tokens per step | 4.06 accepted tokens per step, 3.5× faster decoding |
+| ② | Multi-token prediction (our drafter) | longer acceptance length | acceptance length 4.06 (3.2 off the shelf; all measured by us), 3.5× faster decoding |
 | ③ | Deployment optimization (TP2 megakernel) | less time per step | 1,000+ TPS per request on 2× B300, 1.7× faster than SGLang on average |
 
 End to end, thinking time per LIBERO decision drops from 4.3 s (PEAR-27B as published) to 1.3 s.
