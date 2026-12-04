@@ -46,7 +46,7 @@ each in its own folder with its own README:
 
 | | Component | What it changes | Result | Code |
 |---|---|---|---|---|
-| ① | **Efficient-reasoning post-training**: RL with a length-aware reward | fewer tokens per decision | 0.58× tokens, +4.4 pp success on average | [`1_post_training/`](1_post_training/) |
+| ① | **Efficient-reasoning post-training**: RL with a length-aware reward | fewer tokens per decision | 0.66× tokens, +4.4 pp success on average | [`1_post_training/`](1_post_training/) |
 | ② | **Multi-token prediction**: a drafter trained on the policy's own rollouts | longer acceptance length | 4.06 accepted tokens per step (3.2 off the shelf), 3.5× faster decoding | [`2_multi_token_prediction/`](2_multi_token_prediction/) |
 | ③ | **Deployment optimization**: NVFP4 + PEAR's decode megakernel extended to TP2 | less time per decoding step | 1,000+ TPS per request on 2× B300, 1.7× faster than SGLang on average | [`3_deployment/`](3_deployment/) |
 
