@@ -109,7 +109,7 @@
       else if (shape === 'dash') el('line', { x1: a, x2: a + 24, y1: y - 4, y2: y - 4, stroke: c, 'stroke-width': 1.6, 'stroke-dasharray': '6 4' }, g);
       else el('rect', { x: a, y: y - 10, width: 12, height: 12, rx: 3, fill: c }, g);
       const dx = shape === 'dash' ? 30 : 18, tx = el('text', { x: a + dx, y, class: 'lab' }, g, t);
-      a += dx + (tx.getComputedTextLength() || t.length * 7.4) + 20;
+      a += dx + Math.max(tx.getComputedTextLength() || 0, t.length * 6.9) + 20;
     });
     a -= 20;
     g.insertBefore(el('rect', { x: -8, y: y - 17, width: a + 16, height: 26, rx: 6, fill: '#fff' }), g.firstChild);
@@ -360,4 +360,8 @@
     table();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', draw); else draw();
+  // text widths are measured when drawing: draw again once the web fonts are in, and when the width changes
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw());
+  let lastW = window.innerWidth, rt = 0;
+  window.addEventListener('resize', () => { if (window.innerWidth === lastW) return; lastW = window.innerWidth; clearTimeout(rt); rt = setTimeout(draw, 150); });
 })();

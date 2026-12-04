@@ -109,7 +109,8 @@ sup.cite{font-size:.72em;line-height:0;margin-left:1px} sup.cite a{color:var(--o
 #parts{margin-bottom:0}#parts+section{margin-top:8px}
 section h3.sub{font:700 25px/1.15 'Space Grotesk',sans-serif;letter-spacing:-.015em;margin:0 0 14px;display:block}
 /* four tiles in one row (user 12-03: Hz, TPS, median decision time, RoboLab); captions stay on one line */
-.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.tiles span{white-space:normal}
 .tiles div{padding:14px 16px;min-width:0}
 .tiles b{font-size:27px}
 .tiles span{font-size:12.5px}
@@ -208,7 +209,8 @@ details.capd>.cap,details.capd>.pnote{margin-top:8px}
 <div class="tiles">
   <div><b><i data-fact="hz"></i> Hz</b><span>Policy Frequency with Reasoning</span></div>
   <div><b>1,000+ TPS</b><span>Reasoning Speed per Request</span></div>
-  <div><b>0.73 s</b><span>Median Decision Time with Reasoning</span></div>
+  <div><b>74.3%</b><span>In-Domain Performance on LIBERO</span></div>
+  <div><b>63.6%</b><span>OOD Generalization on LIBERO-Pro</span></div>
   <div><b>33.3%</b><span>Zero-Shot Success on RoboLab</span></div>
 </div>
 <div class="more-wrap">
