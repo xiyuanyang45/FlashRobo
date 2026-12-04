@@ -17,7 +17,9 @@
       if (tag === 'text' && TXT[k]) e.style.setProperty(TXT[k], typeof at[k] === 'number' && k === 'font-size' ? at[k] + 'px' : String(at[k])); else e.setAttribute(k, at[k]); } if (text != null) e.textContent = text; if (parent) parent.appendChild(e); return e; };
   const f1 = v => (Math.round(v * 10) / 10).toFixed(1), f2 = v => v.toFixed(2);
   // charts are laid out at their container's real width (fixed font sizes), never narrower than their design width
-  const W = (host, min) => Math.max(min, Math.round(host.clientWidth || min));
+  // v2 page (12-03): window.CHART_ZOOM > 1 draws every chart in a narrower box that the browser scales up, so marks,
+  // lines and labels come out that much bigger; 1 (the article) keeps today's sizes
+  const W = (host, min) => Math.max(min, Math.round((host.clientWidth || min) / (window.CHART_ZOOM || 1)));
 
   function frame(host, w, h) {
     host.innerHTML = '';
@@ -41,7 +43,7 @@
 
   // horizontal bars: rows [{m, v, k, src}], value axis 0..max
   function hbars(host, rows, { max, min = 0, ticks = null, unit = '%', fmt = f1, label = 'average success rate (%, higher is better)', left = 190, gain = false }) {
-    const w = W(host, 520), rh = 34, top = 14, right = gain ? 340 : 70, h = top + rows.length * rh + 44;
+    const w = W(host, 520), rh = 34, top = 14, right = gain ? 400 : 70, h = top + rows.length * rh + 44;
     const svg = frame(host, w, h), x = scale(min, max, left, w - right);
     xAxis(svg, left, w - right, top + rows.length * rh, (ticks || niceTicks(max, 5)).map(v => ({ v, p: (v - min) / (max - min) })), v => v, label);
     rows.forEach((r, i) => {
@@ -78,7 +80,7 @@
       });
       const t = el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s');
       if (i === 2) el('text', { x: x(a) + 58, y: y + 17, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg,
-        `thinking: ${Math.round(think[0] / think[2])}× less than PEAR; ${f1(think[1] / think[2])}× less than PEAR, accelerated`);
+        `${Math.round(think[0] / think[2])}× less than PEAR; ${f1(think[1] / think[2])}× less than PEAR, accelerated`);
     });
     keyTR(svg, host, w, 15, [['PEAR thinking', C.pear, 'box'], ['FlashRobo thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
   };
@@ -163,7 +165,7 @@
         const below = v < lo, yv = below ? bottom - 6 : y(v), rc = el('rect', { x: xb, y: yv, width: bw, height: bottom - yv, rx: 3, fill: c }, svg);
         const t = el('text', { x: xb + bw / 2, y: yv - 7, 'text-anchor': 'middle', class: 'val', fill: side === 0 ? C.mut : C.ink, 'font-size': side === 0 ? 11 : 12.5 }, svg, f1(v) + note);
         svg.tipOn(rc, `<b>${nm}</b> · ${b.name}${side ? ` · ${budget} budget` : ''}: ${f1(v)}%${note ? ' (see caption)' : ''}${below ? ' (below this axis start)' : ''}`);
-        if (side > 0) el('text', pw < 230 ? { x: xb + bw / 2, y: yv - 24, 'text-anchor': 'middle', class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 13, 'font-weight': 800 }  // narrow panel: the gain above the value
+        if (side > 0) el('text', pw < 230 ? { x: xb + bw / 2, y: Math.min(yv, sp < lo ? bottom - 6 : y(sp)) - 24, 'text-anchor': 'middle', class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 13, 'font-weight': 800 }  // narrow panel: the gain above the value
           : { x: xb + bw / 2 + (t.getComputedTextLength() || 30) / 2 + 5, y: yv - 7, class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 15, 'font-weight': 800 }, svg,
           `${d >= 0 ? '+' : '−'}${f1(Math.abs(d))} pp`);
       });
@@ -274,7 +276,7 @@
   // Figure 7: time per decoding step, SGLang + DFlash (many small kernels) vs the megakernel (one launch)
   R['f-launch'] = host => {
     // co-authors 12-03: label "SGLang (with DFlash)" (a "+" read like 4.6 + 3.6), and a brace under its bar with the total
-    const L = D.launch, w = W(host, 640), left = 200, right = 30, max = 9, svg = frame(host, w, 240), x = scale(0, max, left, w - right);
+    const L = D.launch, w = W(host, 640), left = 235, right = 30, max = 9, svg = frame(host, w, 240), x = scale(0, max, left, w - right);
     xAxis(svg, left, w - right, 192, [0, 2, 4, 6, 8].map(v => ({ v, p: v / max })), v => v + ' ms', 'milliseconds per decoding step, draft + verify (lower is better)');
     const mk = L.mk_ms, ov = L.sg_ms - L.mk_ms, tot = L.sg_ms;
     const rows = [{ m: 'SGLang (with DFlash)', sub: `~${L.sg_kernels.toLocaleString()} kernels; ${Math.round(L.short10)}% < 10 µs`, y: 28, parts: [[mk, C.pear, 'computation'], [ov, '#c9ccd0', 'kernel launch + sync overhead']] },
