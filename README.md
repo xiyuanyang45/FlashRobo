@@ -4,10 +4,10 @@
 
 **An open 27B vision-language model that reasons in plain language before every move, at 1.0–1.8 decisions per second.**
 
-[**Project page**](https://xiyuanyang45.github.io/FlashRobo/) &nbsp;|&nbsp;
-[**Models**](https://huggingface.co/DCTR/FlashRobo-27B) &nbsp;|&nbsp;
-[**Full results**](https://xiyuanyang45.github.io/FlashRobo/appendix.html) &nbsp;|&nbsp;
-[**Citation**](#citation)
+🌐 [**Project page**](https://xiyuanyang45.github.io/FlashRobo/) &nbsp;|&nbsp;
+🤗 [**Models**](#-models) &nbsp;|&nbsp;
+📊 [**Full results**](https://xiyuanyang45.github.io/FlashRobo/#post) &nbsp;|&nbsp;
+📝 [**Citation**](#-citation)
 
 Xiyuan Yang<sup>1†</sup>, Lingjie Chen<sup>1†</sup>, Pinxin Liu<sup>2†</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>4</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>5</sup>, Jing Lyu<sup>6</sup>, Jianshu Zhang<sup>7</sup>, Bingxuan Li<sup>1</sup>, Rui Pan<sup>1</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>6*</sup>
 
@@ -53,14 +53,14 @@ acceleration, and from 4.3 s to 1.3 s (3.4× less) against PEAR as published (DF
 - **Deploys with** an NVFP4 checkpoint (NVIDIA ModelOpt) on SGLang, or on our TP2 megakernel on 2× B300.
 - **Evaluates on** LIBERO, LIBERO-Pro, RoboDojo and RoboLab-120 (zero-shot).
 
-## News
+## 📰 News
 
 - **[2026/12/04]** Code release: post-training, multi-token prediction, deployment and evaluation.
 - **[2026/12/03]** Project page and models: [FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B),
   [FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) and
   [FlashRobo-27B-DFlash2](https://huggingface.co/DCTR/FlashRobo-27B-DFlash2).
 
-## Models
+## 🤗 Models
 
 | Model | Precision | Role | Use with |
 |---|---|---|---|
@@ -68,33 +68,36 @@ acceleration, and from 4.3 s to 1.3 s (3.4× less) against PEAR as published (DF
 | [DCTR/FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) | NVFP4 | the policy quantized for deployment (③) | SGLang, the TP2 megakernel |
 | [DCTR/FlashRobo-27B-DFlash2](https://huggingface.co/DCTR/FlashRobo-27B-DFlash2) | BF16 | the drafter for multi-token prediction (②), block size 8 | either checkpoint above |
 
-## Results
+## 📊 Results
 
-**Success and tokens.** Success rate (%) and mean generated tokens per episode, Qwen3.8-27B-PEAR → FlashRobo-27B, both
-run by us on each benchmark's full set. 64k / 128k = generation budget per episode.
+FlashRobo-27B on each benchmark's full evaluation set, at a generation budget of 64k and 128k tokens per episode.
+Full results and comparisons: [Section 2.1 of the project page](https://xiyuanyang45.github.io/FlashRobo/#post) (Figures 2 and 3).
 
-| Benchmark | Setting | Success, 64k | Success, 128k | Tokens per episode, 64k | Tokens per episode, 128k |
-|---|---|---|---|---|---|
-| LIBERO | training tasks | 68.3 → **73.1** (+4.8) | 71.6 → **74.3** (+2.7) | 25.9k → **17.3k** | 38.5k → **22.2k** |
-| LIBERO-Pro | unseen tasks | 57.9 → **62.8** (+4.9) | 62.6 → **63.6** (+1.0) | 30.3k → **20.9k** | 45.8k → **26.3k** |
-| RoboDojo | training tasks | 52.1 → **66.2** (+14.1) | 71.3 → 69.5 (−1.8) | 38.7k → **25.0k** | 52.1k → **28.9k** |
-| RoboLab-120 | unseen arm + tasks, zero-shot | 20.0 → **27.9** (+7.9) | 31.7 → **33.3** (+1.6) | 49.2k → **38.9k** | 89.0k → **66.3k** |
+| Benchmark | Setting | Episodes | Success, 64k | Success, 128k | Tokens per episode, 64k | Tokens per episode, 128k |
+|---|---|---|---|---|---|---|
+| LIBERO | training tasks | 4,000 | 73.1% | 74.3% | 17.3k | 22.2k |
+| LIBERO-Pro | unseen tasks | 3,200 | 62.8% | 63.6% | 20.9k | 26.3k |
+| RoboDojo | training tasks | 328 | 66.2% | 69.5% | 25.0k | 28.9k |
+| RoboLab-120 | unseen arm + tasks, zero-shot | 240 | 27.9% | 33.3% | 38.9k | 66.3k |
 
-**Speed.** Batch size one, 2× B300, the same NVFP4 model and DFlash2 drafter in both systems; ranges span the four
-benchmarks. Details in [`3_deployment/benchmarks/`](3_deployment/benchmarks/).
+**Speed**, batch size one on 2× B300 (NVFP4 checkpoint, DFlash2 drafter, TP2 megakernel):
 
-| | SGLang + DFlash (TP2) | TP2 megakernel (ours) |
-|---|---|---|
-| Decoding TPS per request, prompts up to 16k (prefill excluded) | 553–597 | **1,012–1,160** (1.85×) |
-| End-to-end TPS per request, whole episodes (prompts up to 64k) | 423–534 | **803–880** (1.7×) |
-| Time per decoding step (draft + verify) | 8.2 ms | **4.6 ms** |
+| | FlashRobo |
+|---|---|
+| Policy frequency (reasoning + executing the move) | 1.0–1.8 decisions per second |
+| Median decision, first token + thinking | 0.73 s on LIBERO, 1.3 s on RoboDojo |
+| Decoding speed per request, prompts up to 16k (prefill excluded) | 1,012–1,160 tokens/s |
+| Decoding speed per request, whole episodes (prompts up to 64k) | 803–880 tokens/s |
+| Time per decoding step (draft + verify) | 4.6 ms |
+| Accepted tokens per verification step | 4.06 |
 
-All results are in simulation. Episode timing comes from replaying recorded episodes at the measured decoding speeds.
-The 256k-budget results are in the [appendix](https://xiyuanyang45.github.io/FlashRobo/appendix.html).
+All results are in simulation. Episode timing comes from replaying recorded episodes at the measured decoding speeds;
+how the success rates and speeds were measured is in [`evaluation/`](evaluation/) and [`3_deployment/benchmarks/`](3_deployment/benchmarks/).
 
-## Quick start
+## 🚀 Quick start
 
-Serve FlashRobo with its drafter on SGLang (two GPUs, tensor parallel 2):
+**Run the policy (inference).** Serve FlashRobo with its drafter on SGLang, two GPUs in tensor parallel. The server
+speaks the OpenAI-compatible API on port 30000.
 
 ```bash
 git clone https://github.com/xiyuanyang45/FlashRobo && cd FlashRobo
@@ -104,9 +107,23 @@ hf download DCTR/FlashRobo-27B-DFlash2 --local-dir models/FlashRobo-27B-DFlash2
 MODEL=models/FlashRobo-27B-NVFP4 DRAFT=models/FlashRobo-27B-DFlash2 GPUS=0,1 TP=2 bash 3_deployment/sglang/serve.sh
 ```
 
-The server speaks the OpenAI-compatible API on port 30000. To run it as a robot policy in the simulators, follow
-[`evaluation/README.md`](evaluation/README.md) (PEAR's environments, then one script per benchmark). For 1,000+ TPS,
-serve on the TP2 megakernel instead ([`3_deployment/README.md`](3_deployment/README.md), 2× B300).
+For 1,000+ tokens/s, serve on the TP2 megakernel instead (2× B300):
+[`3_deployment/README.md`, Serve](3_deployment/README.md#3-serve).
+
+**Run it as a robot policy in the simulators.** The policy acts through PEAR's agent loop: it gets the camera frames
+and the arm state each turn and answers with one move. Set up PEAR's environments, then run one script per benchmark:
+[`evaluation/README.md`](evaluation/README.md) ([Setup](evaluation/README.md#4-setup),
+[Run](evaluation/README.md#2-run); Isaac Sim for RoboDojo / RoboLab: [`evaluation/isaac/`](evaluation/isaac/)).
+
+**Reproduce each component.**
+
+| Step | What it produces | Where |
+|---|---|---|
+| ① Post-training | FlashRobo-27B from Qwen3.8-27B-PEAR (LoRA, GRPO with the length-aware reward) | [`1_post_training/`](1_post_training/README.md): [Install](1_post_training/README.md#5-install), [Train](1_post_training/README.md#2-train), [Export the model](1_post_training/README.md#3-export-the-model) |
+| ② Multi-token prediction | the DFlash2 drafter, trained on the policy's own rollouts | [`2_multi_token_prediction/`](2_multi_token_prediction/README.md): [Install](2_multi_token_prediction/README.md#5-install), [Train](2_multi_token_prediction/README.md#2-train) |
+| ③ Quantization | FlashRobo-27B-NVFP4 | [`3_deployment/`](3_deployment/README.md): [Quantize](3_deployment/README.md#2-quantize) |
+| ③ Serving | the SGLang baseline and the TP2 megakernel, and their speed measurements | [`3_deployment/`](3_deployment/README.md): [Serve](3_deployment/README.md#3-serve), [Measure](3_deployment/README.md#4-measure) |
+| Evaluation | success rates and tokens at 64k / 128k / 256k | [`evaluation/`](evaluation/README.md): [Setup](evaluation/README.md#4-setup), [Run](evaluation/README.md#2-run) |
 
 ## Components
 
@@ -184,7 +201,7 @@ and [RoboLab](https://github.com/NVlabs/RoboLab) for their benchmarks.
 Code: Apache-2.0 ([`LICENSE`](LICENSE)); [`NOTICE`](NOTICE) lists what derives from which project. The models on
 Hugging Face follow the license of their base model.
 
-## Citation
+## 📝 Citation
 
 ```bibtex
 @misc{yang2026flashrobo,

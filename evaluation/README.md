@@ -8,7 +8,18 @@ evaluation harness ([mit-han-lab/pear](https://github.com/mit-han-lab/pear), `ex
 three things: the policy, its prompt and the episode set of LIBERO-Pro. There is one script per benchmark, in the
 style of PEAR's own `eval_<benchmark>.sh`.
 
-## At a glance
+**Contents**
+
+1. [At a glance](#1-at-a-glance): which model, how inference runs, how the 64k / 128k numbers were obtained
+2. [Run](#2-run): the commands, and where the results are saved
+3. [Expected results](#3-expected-results)
+4. [Setup](#4-setup): PEAR's environments, the models, the simulators
+5. [Inference](#5-inference): settings on H100 and A100
+6. [Protocol](#6-protocol): episode sets, settings, the budget and its replay, metrics
+7. [Files](#7-files)
+
+## 1. At a glance
+
 
 - **Model.** The accuracy numbers come from the BF16 checkpoint, loaded directly:
   [DCTR/FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B) (the LoRA already merged). The baseline is
@@ -16,7 +27,7 @@ style of PEAR's own `eval_<benchmark>.sh`.
   separately, in `../3_deployment/`.
 - **Inference.** PEAR's recipe starts vLLM replicas inside its Ray `rollout` workers. On an 8-GPU machine that is two
   tensor-parallel-4 replicas with 32 sessions each. The sampling is PEAR's (temperature 1.0, top_p 0.95), one
-  trajectory per episode. See [Inference](#inference) for the H100 and A100 settings.
+  trajectory per episode. See [Inference](#5-inference) for the H100 and A100 settings.
 - **Budgets.** We ran every benchmark once at 256k tokens per episode. **The 64k and 128k numbers are the same 256k
   records cut at the lower budget** (truncation replay with `summarize.py`). The section
   [How 64k and 128k were obtained](#how-64k-and-128k-were-obtained-truncation-replay) explains why this is valid and how
@@ -26,7 +37,137 @@ style of PEAR's own `eval_<benchmark>.sh`.
   - RoboDojo and RoboLab: Isaac Sim on simulator GPUs. We ran them on A100 and H100.
   - Setup, versions, Apps per GPU and the fixes these simulators need: [`isaac/README.md`](isaac/README.md).
 
-## Protocol
+## 2. Run
+
+Do [Setup](#4-setup) once. Then:
+
+
+```bash
+export PEAR_ROOT=<pear checkout> WORK_DIR=<PEAR work dir> GPU=h100 RAY_ADDRESS=<head>:6379
+export ROLLOUT_NNODES=<rollout machines> SIM_NNODES=<simulator machines>   # SIM_NNODES: RoboDojo / RoboLab only
+export RESULTS_DIR=<results root>
+export ROBOLAB_MIRRORED_PAD_GAP_CM=16.62                                   # RoboLab on Isaac Sim 6.x only
+
+# smoke: two episodes per benchmark, in a results root of its own
+for b in libero libero_pro robodojo robolab; do
+  SMOKE=1 RESULTS_DIR=<smoke dir> MODEL=<FlashRobo-27B dir> BUDGET=64000 bash scripts/eval_$b.sh
+done
+
+# FlashRobo-27B (cards prompt) and PEAR-27B (plain prompt), 256k; 64k and 128k come from the replay
+for b in libero libero_pro robodojo robolab; do
+  MODEL=<FlashRobo-27B dir> NAME=flashrobo bash scripts/eval_$b.sh
+  MODEL=<Qwen3.8-27B-PEAR dir> NAME=pear PROMPT=plain bash scripts/eval_$b.sh
+done
+# optional: a second independent repeat of the same episodes
+MODEL=<FlashRobo-27B dir> NAME=flashrobo REP=2 bash scripts/eval_libero.sh
+
+# table: success and generated tokens at 64k / 128k / 256k, held-out subsets, repeat check
+python summarize.py "$RESULTS_DIR" --tokenizer <FlashRobo-27B dir> --out "$RESULTS_DIR/summary"
+```
+
+- **Run directories.** Each run writes `$RESULTS_DIR/<NAME>-r<REP>_<benchmark>_<budget>k/`, with PEAR's
+  `val_dumps/eval_<EVAL_STEP>.jsonl` and `sim/turns_*.jsonl`, `sim/actions_*.jsonl`, plus the log `<run dir>.log`.
+  **Keep `sim/`**: the replay needs it. A run whose PEAR summary exists is skipped, so rerunning the same command
+  resumes.
+- **`summarize.py`** needs a `transformers` that loads the model's tokenizer (PEAR's `$WORK_DIR/envs/verl/bin/python`
+  does; we tested 5.17). Both models share PEAR's tokenizer.
+- **Incomplete sets.** A set with fewer episodes than expected is marked PARTIAL. Do not quote it: successful
+  episodes finish first, so a partial rate is biased upward. PEAR restarts a lost episode by itself
+  (`TRAJECTORY_RESTART` in the log).
+- **Repeat check.** Two repeats are independent samples at temperature 1.0, so they must not share outputs.
+  `summarize.py` warns if more than 5% of the episodes have identical outputs.
+- **Concurrency.** For more speed, add replicas or machines. Do not raise `SESSIONS_PER_REPLICA` above 32: on H100,
+  64 or more sessions per replica made vLLM preempt KV cache repeatedly and halved generation speed.
+- **Scale.** One pass of FlashRobo-27B is 4,048 episodes at 256k, roughly 770 episode-hours (estimated from our
+  runs); on one 8×H100 machine (2 TP4 replicas × 32 sessions) that is about 12–13 hours. PEAR-27B writes about twice
+  the tokens and takes longer. RoboLab's longest episodes take 1.5–1.7 h each.
+
+## 3. Expected results
+
+FlashRobo-27B on each benchmark's full set: success rate (%) and generated tokens per episode (thousands, failures
+included). The 256k runs were replayed at 64k and 128k by `summarize.py`.
+
+| Benchmark | Episodes | Success, 64k | Success, 128k | Success, 256k | Tokens, 64k | Tokens, 128k | Tokens, 256k |
+|---|---|---|---|---|---|---|---|
+| LIBERO | 4,000 | 73.1 | 74.3 | 74.5 | 17.3k | 22.2k | 23.0k |
+| LIBERO-Pro | 3,200 | 62.8 | 63.6 | 63.7 | 20.9k | 26.3k | 26.8k |
+| RoboDojo | 328 | 66.2 | 69.5 | 69.5 | 25.0k | 28.9k | 28.9k |
+| RoboLab-120 | 240 | 27.9 | 33.3 | 35.4 | 38.9k | 66.3k | 90.0k |
+
+**Where these runs were made.**
+- LIBERO, LIBERO-Pro and RoboLab: two repeats pooled (hence 4,000 / 3,200 / 240 episodes), on a co-author's 8×B200
+  machines.
+- RoboDojo: one run on the 328 episodes, with H100 inference and Isaac Sim 6.1 on A100 (real-time rendering).
+
+**How much to trust them.**
+- RoboDojo is the noisiest set: about a third of its episodes change outcome between two runs of the same model.
+- RoboLab-120's 95% interval is about ±8 points per run.
+
+Comparisons with Qwen3.8-27B-PEAR and the other baselines are in
+[Section 2.1 of the project page](https://xiyuanyang45.github.io/FlashRobo/#post).
+
+## 4. Setup
+
+
+1. **PEAR.** Get the checkout with `../1_post_training/3rdparty/checkout_pear.sh`: PEAR at commit `f32aa1f`
+   (2026-11-13), the one we used, plus the FlashRobo patches. For evaluation, they add the cards prompt
+   (`pear/envs/asset_cards.py`, `prompt_hints.py`; off unless `PEAR_ASSET_HINTS` is set). For RoboLab on Isaac Sim
+   6.x, also apply the gripper-width correction (off unless `ROBOLAB_MIRRORED_PAD_GAP_CM` is set; see step 3):
+   `git -C $PEAR_ROOT apply $PWD/patches/robolab-gripper-width.patch`. Then install PEAR's environments as its docs
+   describe (`docs/getting_started/installation.md`):
+
+   ```bash
+   cd $PEAR_ROOT && export WORK_DIR=<a directory every node sees>
+   bash scripts/install.sh libero_run                        # model server, verl, LIBERO, with a GPU check
+   bash scripts/install.sh libero_pro
+   bash scripts/install.sh robodojo                          # RoboDojo's simulator nodes (Isaac Sim)
+   bash scripts/install.sh robolab                           # RoboLab's runtime (Isaac Sim)
+   ```
+
+   Then start a Ray cluster as PEAR's quick start shows (`scripts/start_ray_node.sh`). GPU machines start as
+   `rollout`; they serve the vLLM replicas and run LIBERO's CPU simulators. RoboDojo and RoboLab need simulator
+   machines started as `robodojo` / `robolab`.
+
+2. **Models.** Download FlashRobo-27B (`DCTR/FlashRobo-27B`, merged BF16) and the baseline
+   `mit-han-lab/Qwen3.8-27B-PEAR`. To build FlashRobo-27B from a LoRA adapter instead, use
+   `../1_post_training/scripts/merge_lora.py`.
+
+3. **Simulators (RoboDojo, RoboLab).** Follow [`isaac/README.md`](isaac/README.md): what the machine must
+   provide, the Isaac Sim version for your driver, Apps per GPU on A100 / H100 / B200, and the fixes.
+   - With a driver older than 580, PEAR's own installs work unchanged.
+   - From 580 on, use Isaac Sim 6.x and two fixes that change results:
+     - RoboDojo's Fabric fix (`isaac/patch_robodojo_fabric.py`). Without it, the frames stay frozen and success
+       collapses.
+     - RoboLab's gripper-width correction (`patches/robolab-gripper-width.patch` + `ROBOLAB_MIRRORED_PAD_GAP_CM=16.62`).
+       Without it, PEAR-27B scores 15–16% instead of 36.7%.
+
+## 5. Inference
+
+
+The scripts load the policy as a plain model directory: `MODEL=<dir>`, a download of `DCTR/FlashRobo-27B` (BF16) or
+of `mit-han-lab/Qwen3.8-27B-PEAR`. PEAR's recipe serves it with vLLM inside its Ray rollout workers.
+- Replicas: `TP` GPUs each (4 for the 27B model), `SESSIONS_PER_REPLICA` episodes in flight per replica.
+- LMCache: a host-memory KV tier that keeps long contexts cheap to resume after each simulator step.
+
+The settings per GPU type:
+
+| GPU | `GPU=` | What it sets | Sessions per replica | Ran here |
+|---|---|---|---|---|
+| H100 80 GB | `h100` | PEAR's own H100 configuration: its Hopper decode kernels, an fp32 `lm_head`, LMCache | 32 | PEAR-27B on part of LIBERO, RoboDojo and RoboLab; FlashRobo-27B on RoboDojo |
+| A100 40 GB | `a100` | PEAR's H100 configuration, plus `rollout.kernels=null` (vLLM's own model: PEAR has no A100 kernels), the fp32-head override removed, and LMCache off | 8 at 256k (16 at 64k) | PEAR-27B on part of LIBERO and all of LIBERO-Pro |
+| GB300 | `gb300` | PEAR's own GB300 configuration | 32 | not run by us. FlashRobo-27B's LIBERO, LIBERO-Pro and RoboLab numbers come from a co-author's 8×B200 machines |
+
+- `GPU=a100` is a shortcut of `scripts/_common.sh` for the three Hydra overrides our A100 runs used, also passed as
+  extra arguments:
+  - `actor_rollout_ref.rollout.kernels=null`
+  - `~actor_rollout_ref.rollout.engine_kwargs.vllm.hf_overrides.head_dtype`
+  - `actor_rollout_ref.rollout.custom.lmcache.enable=false`
+- With A100 80 GB cards, more sessions per replica should fit; we did not measure it.
+- Do not go above 32 sessions per replica on any GPU (see Run).
+- `scripts/serve_model.sh` starts a standalone OpenAI-compatible endpoint. The four evaluation scripts do not use it.
+
+## 6. Protocol
+
 
 **The policy loop.** The policy is the VLM itself; there are no perception tools or planners. On each turn it gets the
 camera frames and the arm state, writes its reasoning, and ends with one JSON action (end-effector pose and gripper).
@@ -102,141 +243,8 @@ tokenizer and chat template, then applies the rule above. Two checks:
 Repeats of the same episodes (`REP=1,2,...`) are pooled into one rate over all their episodes. Their interval treats
 the repeats as independent, so it is slightly too narrow.
 
-## Inference
+## 7. Files
 
-The scripts load the policy as a plain model directory: `MODEL=<dir>`, a download of `DCTR/FlashRobo-27B` (BF16) or
-of `mit-han-lab/Qwen3.8-27B-PEAR`. PEAR's recipe serves it with vLLM inside its Ray rollout workers.
-- Replicas: `TP` GPUs each (4 for the 27B model), `SESSIONS_PER_REPLICA` episodes in flight per replica.
-- LMCache: a host-memory KV tier that keeps long contexts cheap to resume after each simulator step.
-
-The settings per GPU type:
-
-| GPU | `GPU=` | What it sets | Sessions per replica | Ran here |
-|---|---|---|---|---|
-| H100 80 GB | `h100` | PEAR's own H100 configuration: its Hopper decode kernels, an fp32 `lm_head`, LMCache | 32 | PEAR-27B on part of LIBERO, RoboDojo and RoboLab; FlashRobo-27B on RoboDojo |
-| A100 40 GB | `a100` | PEAR's H100 configuration, plus `rollout.kernels=null` (vLLM's own model: PEAR has no A100 kernels), the fp32-head override removed, and LMCache off | 8 at 256k (16 at 64k) | PEAR-27B on part of LIBERO and all of LIBERO-Pro |
-| GB300 | `gb300` | PEAR's own GB300 configuration | 32 | not run by us. FlashRobo-27B's LIBERO, LIBERO-Pro and RoboLab numbers come from a co-author's 8×B200 machines |
-
-- `GPU=a100` is a shortcut of `scripts/_common.sh` for the three Hydra overrides our A100 runs used, also passed as
-  extra arguments:
-  - `actor_rollout_ref.rollout.kernels=null`
-  - `~actor_rollout_ref.rollout.engine_kwargs.vllm.hf_overrides.head_dtype`
-  - `actor_rollout_ref.rollout.custom.lmcache.enable=false`
-- With A100 80 GB cards, more sessions per replica should fit; we did not measure it.
-- Do not go above 32 sessions per replica on any GPU (see Notes).
-- `scripts/serve_model.sh` starts a standalone OpenAI-compatible endpoint. The four evaluation scripts do not use it.
-
-## Setup
-
-1. **PEAR.** Get the checkout with `../1_post_training/3rdparty/checkout_pear.sh`: PEAR at commit `f32aa1f`
-   (2026-11-13), the one we used, plus the FlashRobo patches. For evaluation, they add the cards prompt
-   (`pear/envs/asset_cards.py`, `prompt_hints.py`; off unless `PEAR_ASSET_HINTS` is set). For RoboLab on Isaac Sim
-   6.x, also apply the gripper-width correction (off unless `ROBOLAB_MIRRORED_PAD_GAP_CM` is set; see step 3):
-   `git -C $PEAR_ROOT apply $PWD/patches/robolab-gripper-width.patch`. Then install PEAR's environments as its docs
-   describe (`docs/getting_started/installation.md`):
-
-   ```bash
-   cd $PEAR_ROOT && export WORK_DIR=<a directory every node sees>
-   bash scripts/install.sh libero_run                        # model server, verl, LIBERO, with a GPU check
-   bash scripts/install.sh libero_pro
-   bash scripts/install.sh robodojo                          # RoboDojo's simulator nodes (Isaac Sim)
-   bash scripts/install.sh robolab                           # RoboLab's runtime (Isaac Sim)
-   ```
-
-   Then start a Ray cluster as PEAR's quick start shows (`scripts/start_ray_node.sh`). GPU machines start as
-   `rollout`; they serve the vLLM replicas and run LIBERO's CPU simulators. RoboDojo and RoboLab need simulator
-   machines started as `robodojo` / `robolab`.
-
-2. **Models.** Download FlashRobo-27B (`DCTR/FlashRobo-27B`, merged BF16) and the baseline
-   `mit-han-lab/Qwen3.8-27B-PEAR`. To build FlashRobo-27B from a LoRA adapter instead, use
-   `../1_post_training/scripts/merge_lora.py`.
-
-3. **Simulators (RoboDojo, RoboLab).** Follow [`isaac/README.md`](isaac/README.md): what the machine must
-   provide, the Isaac Sim version for your driver, Apps per GPU on A100 / H100 / B200, and the fixes.
-   - With a driver older than 580, PEAR's own installs work unchanged.
-   - From 580 on, use Isaac Sim 6.x and two fixes that change results:
-     - RoboDojo's Fabric fix (`isaac/patch_robodojo_fabric.py`). Without it, the frames stay frozen and success
-       collapses.
-     - RoboLab's gripper-width correction (`patches/robolab-gripper-width.patch` + `ROBOLAB_MIRRORED_PAD_GAP_CM=16.62`).
-       Without it, PEAR-27B scores 15–16% instead of 36.7%.
-
-## Commands
-
-```bash
-export PEAR_ROOT=<pear checkout> WORK_DIR=<PEAR work dir> GPU=h100 RAY_ADDRESS=<head>:6379
-export ROLLOUT_NNODES=<rollout machines> SIM_NNODES=<simulator machines>   # SIM_NNODES: RoboDojo / RoboLab only
-export RESULTS_DIR=<results root>
-export ROBOLAB_MIRRORED_PAD_GAP_CM=16.62                                   # RoboLab on Isaac Sim 6.x only
-
-# smoke: two episodes per benchmark, in a results root of its own
-for b in libero libero_pro robodojo robolab; do
-  SMOKE=1 RESULTS_DIR=<smoke dir> MODEL=<FlashRobo-27B dir> BUDGET=64000 bash scripts/eval_$b.sh
-done
-
-# FlashRobo-27B (cards prompt) and PEAR-27B (plain prompt), 256k; 64k and 128k come from the replay
-for b in libero libero_pro robodojo robolab; do
-  MODEL=<FlashRobo-27B dir> NAME=flashrobo bash scripts/eval_$b.sh
-  MODEL=<Qwen3.8-27B-PEAR dir> NAME=pear PROMPT=plain bash scripts/eval_$b.sh
-done
-# optional: a second independent repeat of the same episodes
-MODEL=<FlashRobo-27B dir> NAME=flashrobo REP=2 bash scripts/eval_libero.sh
-
-# table: success and generated tokens at 64k / 128k / 256k, held-out subsets, repeat check
-python summarize.py "$RESULTS_DIR" --tokenizer <FlashRobo-27B dir> --out "$RESULTS_DIR/summary"
-```
-
-- **Run directories.** Each run writes `$RESULTS_DIR/<NAME>-r<REP>_<benchmark>_<budget>k/`, with PEAR's
-  `val_dumps/eval_<EVAL_STEP>.jsonl` and `sim/turns_*.jsonl`, `sim/actions_*.jsonl`, plus the log `<run dir>.log`.
-  **Keep `sim/`**: the replay needs it. A run whose PEAR summary exists is skipped, so rerunning the same command
-  resumes.
-- **`summarize.py`** needs a `transformers` that loads the model's tokenizer (PEAR's `$WORK_DIR/envs/verl/bin/python`
-  does; we tested 5.17). Both models share PEAR's tokenizer.
-- **Incomplete sets.** A set with fewer episodes than expected is marked PARTIAL. Do not quote it: successful
-  episodes finish first, so a partial rate is biased upward. PEAR restarts a lost episode by itself
-  (`TRAJECTORY_RESTART` in the log).
-- **Repeat check.** Two repeats are independent samples at temperature 1.0, so they must not share outputs.
-  `summarize.py` warns if more than 5% of the episodes have identical outputs.
-- **Concurrency.** For more speed, add replicas or machines. Do not raise `SESSIONS_PER_REPLICA` above 32: on H100,
-  64 or more sessions per replica made vLLM preempt KV cache repeatedly and halved generation speed.
-- **Scale.** One pass of FlashRobo-27B is 4,048 episodes at 256k, roughly 770 episode-hours (estimated from our
-  runs); on one 8×H100 machine (2 TP4 replicas × 32 sessions) that is about 12–13 hours. PEAR-27B writes about twice
-  the tokens and takes longer. RoboLab's longest episodes take 1.5–1.7 h each.
-
-## Expected results
-
-These numbers are from the project page: 256k runs, replayed at 64k and 128k by `summarize.py`. Each cell gives the
-success rate (%) and the generated tokens per episode (thousands).
-
-| Benchmark | Episodes (PEAR-27B / FlashRobo-27B) | 64k: PEAR-27B | 64k: FlashRobo-27B | 128k: PEAR-27B | 128k: FlashRobo-27B |
-|---|---|---|---|---|---|
-| LIBERO | 2,000 / 4,000 | 68.3 · 25.9k | **73.1 · 17.3k** | 71.6 · 38.5k | **74.3 · 22.2k** |
-| LIBERO-Pro | 1,600 / 3,200 | 57.9 · 30.3k | **62.8 · 20.9k** | 62.6 · 45.8k | **63.6 · 26.3k** |
-| RoboDojo | 328 / 328 | 52.1 · 38.7k | **66.2 · 25.0k** | **71.3** · 52.1k | 69.5 · **28.9k** |
-| RoboLab-120 | 120 / 240 | 20.0 · 49.2k | **27.9 · 38.9k** | 31.7 · 89.0k | **33.3 · 66.3k** |
-
-The 256k results are in the page's [appendix](https://xiyuanyang45.github.io/FlashRobo/appendix.html).
-
-Where each number comes from:
-
-- **PEAR-27B**: our runs of the final Qwen3.8-27B-PEAR with the plain prompt; the page quotes one run per
-  benchmark. Inference ran on 8×H100 machines (LIBERO and LIBERO-Pro also on 8×A100); Isaac Sim ran on separate
-  simulator GPUs. The PEAR paper's own LIBERO and LIBERO-Pro numbers (74.4, 62.1) come from a different, LIBERO-only
-  checkpoint, so they are not this row.
-- **FlashRobo-27B**: LIBERO, LIBERO-Pro and RoboLab are two repeats pooled (hence 4,000 / 3,200 / 240 episodes), run
-  on a co-author's 8×B200 machines. RoboDojo is one run with the same simulator setup as PEAR-27B's (Isaac Sim 6.1 on
-  A100, real-time rendering), on the same 328 episodes.
-
-Caveats:
-
-- **Not paired.** Except on RoboDojo, the two models ran on different hardware and simulator installs.
-- **Prompt confound.** The two models use different prompts (cards vs plain), and PEAR-27B was not evaluated with
-  cards.
-- **RoboDojo run-to-run spread.** RoboDojo is the noisiest set: about a third of the episodes change outcome between
-  two runs of the same model. The table quotes one designated run per model, so FlashRobo-27B's 128k deficit to
-  PEAR-27B (−1.8) is within noise.
-- **Small set.** RoboLab-120 has 120 tasks, so its 95% interval is about ±8 points per run.
-
-## Files
 
 ```
 README.md              this file
