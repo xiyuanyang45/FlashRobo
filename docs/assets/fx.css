@@ -1,0 +1,86 @@
+/* fx.css: motion + depth layer over the page design. Purely additive: delete this file and fx.js (and the two
+   tags in index.html) to get the static page back. Everything is off under prefers-reduced-motion. */
+:root{--fx-ease:cubic-bezier(.2,.7,.2,1);--fx-lift:0 14px 34px -14px rgba(21,23,26,.35),0 4px 10px -6px rgba(21,23,26,.18)
+}
+
+/* ---------- scroll progress (top edge) ---------- */
+.fx-prog{position:fixed;top:0;left:0;height:3px;width:100%;z-index:50;transform-origin:0 50%;transform:scaleX(var(--p,0));
+  background:linear-gradient(90deg,#ff5a1f,#ffb38f 60%,#ff5a1f);pointer-events:none}
+
+/* ---------- hero: soft orange glow drifting behind the title ---------- */
+.fx-bg{position:absolute;top:0;left:0;width:100%;height:1300px;overflow:hidden;z-index:-1;pointer-events:none}
+.fx-aura{position:absolute;pointer-events:none;top:-120px;right:-8vw;width:min(780px,80vw);height:620px;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(255,90,31,.16),rgba(255,179,143,.08) 55%,transparent 100%);filter:blur(10px);
+  animation:fx-drift 16s ease-in-out infinite alternate}
+.fx-aura.b{top:300px;left:-14vw;right:auto;width:min(560px,70vw);height:480px;animation-duration:21s;animation-direction:alternate-reverse;
+  background:radial-gradient(closest-side,rgba(115,147,182,.14),transparent 100%)}
+@keyframes fx-drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(-40px,30px) scale(1.06)}100%{transform:translate(30px,-20px) scale(.96)}}
+
+/* "Real-Time Reasoning": a slow shimmer through the orange */
+.tagline em{background:linear-gradient(100deg,#ff5a1f 0%,#ff5a1f 35%,#ffb38f 50%,#ff5a1f 65%,#ff5a1f 100%);background-size:250% 100%;
+  -webkit-background-clip:text;background-clip:text;color:transparent;animation:fx-shine 5.5s ease-in-out infinite}
+@keyframes fx-shine{0%,30%{background-position:100% 0}70%,100%{background-position:0 0}}
+
+/* hero entrance (logo, tagline, byline, links, tiles) */
+.fx-on .fx-hero{animation:fx-up .8s var(--fx-ease) both;animation-delay:calc(var(--i,0) * 90ms)}
+@keyframes fx-up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+
+/* ---------- scroll reveal ---------- */
+.fx-on .fx-r{opacity:0;transform:translateY(26px);transition:opacity .7s var(--fx-ease),transform .7s var(--fx-ease);transition-delay:calc(var(--d,0) * 70ms)}
+.fx-on .fx-r.fx-in{opacity:1;transform:none}
+
+/* section titles: an orange bar draws in under the heading */
+section h2{position:relative}
+section h2::after{content:"";display:block;height:4px;width:0;margin-top:10px;border-radius:4px;background:linear-gradient(90deg,var(--org),#ffb38f);
+  transition:width .9s var(--fx-ease) .15s}
+section .fx-in h2::after,section h2.fx-in::after,.fx-in>h2::after{width:64px}
+#cite h2::after,#refs h2::after{display:none}
+
+/* ---------- hover: the card under the cursor lifts, its neighbours step back ---------- */
+.tiles>div,.four>div,.four>a,.cards3>a,.pnode,.sc,.principles>div,.card,.formula,details.more,.bib,.obj,details.cmpbox{
+  transition:transform .35s var(--fx-ease),box-shadow .35s var(--fx-ease),opacity .35s var(--fx-ease),filter .35s var(--fx-ease),background-color .25s,color .25s;
+  will-change:transform}
+/* black-outlined cards: offset orange shadow, matching the page's flat outlined style */
+.tiles>div:hover,.four>div:hover,.four>a:hover,.cards3>a:hover,.formula:hover{transform:translate(-4px,-4px);box-shadow:7px 7px 0 var(--org)}
+.pnode.pin:hover,.pnode.pout:hover{transform:translate(-4px,-4px);box-shadow:7px 7px 0 var(--ink)}
+/* filled / soft blocks: a soft drop shadow */
+.pnode.p1:hover,.pnode.p2:hover,.pnode.p3:hover,.sc:hover,.principles>div:hover,.obj:hover,.bib:hover{transform:translateY(-5px);box-shadow:var(--fx-lift)}
+/* figure cards and video boxes: shadow only, no movement (they are read / watched) */
+.card:hover,details.more:hover,details.cmpbox:hover{box-shadow:0 18px 44px -18px rgba(21,23,26,.38),0 0 0 1px rgba(255,90,31,.0)}
+
+/* neighbours dim while one is hovered */
+.tiles:has(>div:hover)>div:not(:hover),
+.four:has(>:hover)>:not(:hover),
+.cards3:has(>a:hover)>a:not(:hover),
+.pipe:has(>.pnode:hover)>.pnode:not(:hover),
+.principles:has(>div:hover)>div:not(:hover),
+.scen:has(>.sc:hover)>.sc:not(:hover),
+.links:has(>.lk:hover)>.lk:not(:hover){opacity:.42;filter:saturate(.4)}
+.links .lk{transition:opacity .3s,filter .3s,transform .3s var(--fx-ease),background-color .2s,color .2s}
+
+
+/* pill buttons: lift + a light sweep */
+.links .lk,.codebtn,.codelink a{position:relative;overflow:hidden;transition:transform .3s var(--fx-ease),box-shadow .3s,background-color .2s,color .2s,opacity .3s,filter .3s}
+.links .lk:hover,.codebtn:hover{transform:translateY(-3px);box-shadow:0 10px 22px -10px rgba(255,90,31,.8)}
+.links .lk::after,.codebtn::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,rgba(255,255,255,.45) 50%,transparent 70%);
+  transform:translateX(-120%);pointer-events:none}
+.links .lk:hover::after,.codebtn:hover::after{transform:translateX(120%);transition:transform .7s var(--fx-ease)}
+
+/* contents: entries slide right */
+.toc a{transition:color .2s,transform .25s var(--fx-ease)}.toc a:hover{transform:translateX(6px)}
+
+/* ---------- pipeline: a pulse runs along the arrows, the result glows ---------- */
+.pipe>i{display:inline-block;animation:fx-arrow 2.8s ease-in-out infinite;animation-delay:calc(var(--k,0) * .35s)}
+@keyframes fx-arrow{0%,60%,100%{transform:none;opacity:.55}20%{transform:translateX(5px) scale(1.35);opacity:1;text-shadow:0 0 10px rgba(255,90,31,.7)}}
+.pnode.pout{animation:fx-pulse 2.8s ease-in-out infinite;animation-delay:1.4s}
+@keyframes fx-pulse{0%,60%,100%{box-shadow:0 0 0 0 rgba(255,90,31,0)}25%{box-shadow:0 0 0 7px rgba(255,90,31,.18)}}
+.pnode.pout:hover{animation:none}
+
+/* numbers counted up (fx.js) keep their width while counting */
+.fx-num{font-variant-numeric:tabular-nums}
+
+@media (prefers-reduced-motion:reduce){
+  .fx-aura,.tagline em,.pipe>i,.pnode.pout{animation:none!important}
+  .fx-on .fx-r,.fx-on .fx-hero{opacity:1!important;transform:none!important;animation:none!important;transition:none!important}
+  *{transition-duration:0s!important}
+}
