@@ -364,5 +364,5 @@ details.capd>.cap,details.capd>.pnote{margin-top:8px}
   const fit = () => { const c = getComputedStyle(t.parentElement), w = t.parentElement.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
     t.style.fontSize = '40px'; const n = t.getBoundingClientRect().width; if (n) t.style.fontSize = (40 * w / n) + 'px'; };
   fit(); window.addEventListener('resize', fit); if (document.fonts) document.fonts.ready.then(fit); })();
-document.addEventListener('DOMContentLoaded', () => { const hz = Object.values(window.EPS || {}).filter(e => !e.suite || e.suite.startsWith('LIBERO')).map(e => window.epStats(e).avg);
+document.addEventListener('DOMContentLoaded', () => { const hz = Object.values(window.EPS || {}).filter(e => (!e.suite || e.suite.startsWith('LIBERO')) && !/^cmp_/.test(e.id || '')).map(e => window.epStats(e).avg);
   document.querySelectorAll('[data-fact="hz"]').forEach(x => { x.textContent = hz.length ? Math.min(...hz).toFixed(1) + '–' + Math.max(...hz).toFixed(1) : ''; }); });</script></body></html>
