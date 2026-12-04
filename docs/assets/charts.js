@@ -8,6 +8,7 @@
   // the three test-setting colours come from the page's CSS tokens (--fit / --unseen / --ood), so a palette change is CSS only
   ['fit', 'unseen', 'ood'].forEach(k => { const v = getComputedStyle(document.documentElement).getPropertyValue('--' + k).trim(); if (v) C[k] = v; });
   const BN = Object.fromEntries(D.bench.map(b => [b.id, b]));
+  const int = v => Math.round(v).toLocaleString('en-US');  // 1,012
   // on <text>, fill / font-size / font-weight go into the inline style: the page CSS (.chart text, .val, .ax) would override plain attributes
   const TEXT_FILLS = new Set(['#fff', '#ffffff', '#15803d', C.ink, C.mut]);
   const TXT = { fill: 'fill', 'font-size': 'font-size', 'font-weight': 'font-weight' };
@@ -207,16 +208,16 @@
   };
   R['f-e2e'] = host => {
     // user 12-03: one solid bar per row (no two-tone range), plain SGLang light grey, no "estimate" marks
-    const rows = D.e2e, w = W(host, 300), left = 10, svg = frame(host, w, 26 + rows.length * 48 + 20), x = scale(0, 1000, left, w - 90);
+    const rows = D.e2e, w = W(host, 300), left = 10, svg = frame(host, w, 26 + rows.length * 48 + 20), x = scale(0, 1200, left, w - 90);
     const col = r => r.k === 'ours' ? C.ours : r.k === 'est' ? '#c9ccd0' : C.pear;
     rows.forEach((r, i) => { const y = 30 + i * 48, v = (r.lo + r.hi) / 2;
       el('text', { x: left, y: y - 7, class: 'lab' }, svg, r.label);
       const rc = el('rect', { x: left, y, width: x(v) - left, height: 18, rx: 4, fill: col(r) }, svg);
-      const vt = el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${r.lo}–${r.hi}`);
+      const vt = el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${int(r.lo)}–${int(r.hi)}`);
       if (r.k === 'ours') { const sp = r.sp;  // user 12-03: the gain, green bold (1.7x = mean of the four per-benchmark ratios, as in the text)
-        el('text', { x: x(v) + 14 + (vt.getComputedTextLength() || 60), y: y + 13, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, `${f1(sp)}× faster`); }
-      svg.tipOn(rc, `${r.label}: ${r.lo}–${r.hi} tok/s end to end`); });
-    el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, end to end (higher is better)');
+        el('text', { x: x(v) + 14 + (vt.getComputedTextLength() || 60), y: y + 13, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, `${r.spText || f1(sp) + '×'} faster`); }
+      svg.tipOn(rc, `${r.label}: ${int(r.lo)}–${int(r.hi)} tok/s, prompts up to 16k, prefill excluded`); });
+    el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, prompts up to 16k, prefill excluded (higher is better)');
   };
   const CTX_COL = { libero: '#2563eb', pro: '#d97706', lab: '#7c3aed', dojo: '#0d9488' };  // validated: CVD and contrast pass (dataviz validator)
   R['f-ctx'] = host => {
