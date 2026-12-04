@@ -208,7 +208,7 @@
   };
   R['f-e2e'] = host => {
     // user 12-03: one solid bar per row (no two-tone range), plain SGLang light grey, no "estimate" marks
-    const rows = D.e2e, w = W(host, 300), left = 10, svg = frame(host, w, 26 + rows.length * 48 + 20), x = scale(0, 1200, left, w - 90);
+    const rows = D.e2e, w = W(host, 300), left = 10, svg = frame(host, w, 26 + rows.length * 48 + 20), x = scale(0, 1200, left, w - 175);
     const col = r => r.k === 'ours' ? C.ours : r.k === 'est' ? '#c9ccd0' : C.pear;
     rows.forEach((r, i) => { const y = 30 + i * 48, v = (r.lo + r.hi) / 2;
       el('text', { x: left, y: y - 7, class: 'lab' }, svg, r.label);

@@ -345,6 +345,9 @@ details.cmpd>summary{list-style:none;cursor:default;margin-bottom:14px}details.c
   const sync = sec => { const t0 = performance.now(); const go = () => { const v = vis(sec);
     if (v.length >= 2 && v.every(c => c.ready)) v.forEach(c => { c.t = 0; c.render(); }); else if (performance.now() - t0 < 60000) setTimeout(go, 150); }; go(); };
   window.addEventListener('load', () => document.querySelectorAll('.cmpsec').forEach(sync));
+  // user 12-04: no black screen while a video downloads: each camera shows its first frame (a small JPEG) at once
+  document.addEventListener('DOMContentLoaded', () => setTimeout(() => C().forEach(c => c.vids.forEach(v => {
+    const m = (v.dataset.mp4 || '').match(/^(.*)_s\.mp4$/); if (m && !v.poster) v.poster = m[1] + '_p.jpg'; })), 0));
   // Lingjie 12-03: the first open of a folded box stuttered (its videos downloaded + decoded while it slid open). Once the
   // page is loaded and idle, fetch the folded boxes' default cards in the background (each a pair of small videos),
   // then the other baselines' cards, one group at a time: a later open or switch then starts at once.
@@ -402,7 +405,7 @@ details.cmpd>summary{list-style:none;cursor:default;margin-bottom:14px}details.c
     c.tick = function (dt) { this.t += dt * this.rate;
       if (this.t > this.total + HOLD) { const P = pair(this); if (P.every(x => x.t >= x.total + HOLD)) P.forEach(x => { x.t = 0; x.render(); }); else this.t = this.total + HOLD; }
       this.render(); }; };
-  const tick = () => { C().forEach(c => { own(c); if (!c._clk) { const l = c.host.querySelector('.pc-l'), r = c.host.querySelector('.pc-r'); if (!l || !r) return;
+  const tick = () => { C().forEach(c => { if (!c._clk) { const l = c.host.querySelector('.pc-l'), r = c.host.querySelector('.pc-r'); if (!l || !r) return;
       [...l.querySelectorAll('.p-tps, .p-hz')].forEach(x => r.appendChild(x));
       const w = document.createElement('span'); w.className = 'p-clockw';
       w.innerHTML = '<span class="p-clock"></span><span class="p-gbar" title="task progress"><i></i></span>'; l.appendChild(w);
