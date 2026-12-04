@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logos/flashrobo-dark.svg">
+  <img src="docs/assets/logos/flashrobo.svg" alt="FlashRobo" width="460">
+</picture>
+
 # FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning
 
 **An open 27B vision-language model that reasons in plain language before every move, at 1.0–1.8 decisions per second.**
