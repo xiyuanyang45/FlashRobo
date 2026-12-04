@@ -345,6 +345,17 @@ details.cmpd>summary{list-style:none;cursor:default;margin-bottom:14px}details.c
   const sync = sec => { const t0 = performance.now(); const go = () => { const v = vis(sec);
     if (v.length >= 2 && v.every(c => c.ready)) v.forEach(c => { c.t = 0; c.render(); }); else if (performance.now() - t0 < 60000) setTimeout(go, 150); }; go(); };
   window.addEventListener('load', () => document.querySelectorAll('.cmpsec').forEach(sync));
+  // Lingjie 12-03: the first open of a folded box stuttered (its videos downloaded + decoded while it slid open). Once the
+  // page is loaded and idle, fetch the folded boxes' default cards in the background (each a pair of small videos),
+  // then the other baselines' cards, one group at a time: a later open or switch then starts at once.
+  const idle = f => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
+  const queue = () => [...document.querySelectorAll('details.cmpbox:not([open]) details.cmpg[data-want="1"]')].filter(d => !d.closest('[hidden]'))
+      .concat([...document.querySelectorAll('details.cmpg:not([open])')]);
+  const step = () => { const d = queue().find(x => !x.open && !x.dataset.pf); if (!d) return;
+    d.dataset.pf = '1'; d.open = true;  // player.js loads an opened group; its cards stay paused while out of view
+    const c = () => (window.PLAYER_CARDS || []).find(k => d.contains(k.host));
+    const wait = () => { const k = c(); if (k && k.ready) idle(step); else setTimeout(wait, 300); }; wait(); };
+  window.addEventListener('load', () => setTimeout(() => idle(step), 2500));
   document.addEventListener('click', ev => {
     const b = ev.target.closest('.cmp-tog button'); if (!b || b.disabled || b.classList.contains('on')) return;
     const cell = b.closest('.cmp-right'), sec = cell.closest('.cmpsec');
