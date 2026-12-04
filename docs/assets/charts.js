@@ -533,8 +533,23 @@
     t.innerHTML = h + '</table>';
   }
 
+  // user 12-04 (flat bar colours looked plain): after drawing, every bar in our orange gets an orange -> amber gradient and
+  // a soft orange shadow (theme.css .p-ours), PEAR's grey a graphite gradient, the published references' light grey a
+  // cool light-grey gradient; key swatches follow. Gradient along the bar's length (left -> right, or bottom -> top).
+  const PAINT = { [C.ours]: ['#ff5a1f', '#ff9440', 'ours'], [C.pear]: ['#4b5563', '#6b7280', 'pear'], '#b4b8be': ['#bfc5cd', '#d5d9df', 'ref'] };
+  function paint(host) {
+    const svg = host && host.querySelector(':scope > svg'); if (!svg) return;
+    const ids = {}; let defs = null;
+    svg.querySelectorAll('rect').forEach(r => { const p = PAINT[(r.getAttribute('fill') || '').toLowerCase()]; if (!p) return;
+      const wd = +r.getAttribute('width'), v = r.classList.contains('by') || (+r.getAttribute('height') > wd * 1.2 && wd > 6) ? 'v' : 'h', key = p[2] + v;  // Fig. 2's bar starts 2 px wide
+      if (!ids[key]) { defs = defs || svg.insertBefore(el('defs', {}), svg.firstChild); const id = 'fxpaint' + (++HID) + key;
+        const g = el('linearGradient', v === 'v' ? { id, x1: 0, y1: 1, x2: 0, y2: 0 } : { id, x1: 0, y1: 0, x2: 1, y2: 0 }, defs);
+        el('stop', { offset: '0%', 'stop-color': p[0] }, g); el('stop', { offset: '100%', 'stop-color': p[1] }, g); ids[key] = `url(#${id})`; }
+      r.setAttribute('fill', ids[key]); if (!r.hasAttribute('opacity')) r.classList.add('p-' + p[2]); });  // no shadow on the faint "saved" bands
+  }
+
   function draw() {
-    const run = (name, host, arg) => { R[name](host, arg); fin(host); };
+    const run = (name, host, arg) => { R[name](host, arg); fin(host); paint(host); };
     document.querySelectorAll('[data-chart]').forEach(host => { if (R[host.dataset.chart]) run(host.dataset.chart, host); });
     document.querySelectorAll('.seg[data-for]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.onclick = () => {
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));

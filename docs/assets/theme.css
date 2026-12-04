@@ -231,3 +231,7 @@
 :root .card .insight { margin: 2px 0 14px; padding: 10px 14px; border-radius: 12px; font-size: 15px !important; line-height: 1.55 !important; color: #3a3d42;
   background: linear-gradient(90deg, rgba(255, 90, 31, .08), rgba(255, 176, 32, .04)); border-left: 3px solid #ff5a1f; }
 :root .card .insight b { color: #15171a; }
+
+/* chart bars (charts.js paint): ours lifted by a soft orange shadow */
+:root .chart svg rect.p-ours { filter: drop-shadow(0 2px 5px rgba(255, 90, 31, .32)); }
+:root .chart svg .mk.hot.p-ours { filter: brightness(1.06) saturate(1.1) drop-shadow(0 3px 8px rgba(255, 90, 31, .45)); }
