@@ -123,7 +123,7 @@
     // model, no custom kernels: the speed that the measured factors 3.5x and 1.7x imply), PEAR's published deployment, FlashRobo
     const r = D.round, rows = [
       { m: 'Qwen3.8-27B (PEAR)', parts: [r.pear_tok / r.raw_tps, r.exec], k: 'pear' },
-      { m: 'Qwen3.8-27B (PEAR), accelerated', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
+      { m: 'Qwen3.8-27B (PEAR) + DFlash', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
       { m: 'FlashRobo-27B', parts: [r.ours_tok / r.ours_tps, r.exec], k: 'ours' }];
     const think = rows.map(q => q.parts[0]);
     // race: every row starts together and its bar grows at the same speed, so each finishes after a time proportional to its seconds
