@@ -23,6 +23,7 @@
 .pc-speed button { font: 600 12px/1 var(--mono, ui-monospace, monospace); color: var(--speed-fg); background: transparent;
   border: 0; border-radius: 999px; padding: 6px 11px; cursor: pointer; }
 .pc-speed button.on { background: var(--speed-on-bg); color: var(--speed-on-fg); }
+@media (pointer: coarse) { .pc-speed button { padding: 9px 12px; } }  /* user 12-04: phones / tablets, a finger-sized target */
 .pc-reason { display: flex; flex-direction: column; overflow: hidden; height: var(--reason-h, 118px);  /* reasoning 2 lines + JSON 2 lines (user 12-03: flatter cards) */
  
   background: var(--reason-bg); border: var(--reason-border, 0); border-radius: var(--reason-radius, 12px); }

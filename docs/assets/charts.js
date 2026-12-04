@@ -20,14 +20,27 @@
   // charts are laid out at their container's real width (fixed font sizes), never narrower than their design width
   // v2 page (12-03): window.CHART_ZOOM > 1 draws every chart in a narrower box that the browser scales up, so marks,
   // lines and labels come out that much bigger; 1 (the article) keeps today's sizes
-  // phones: lay the chart out at a desktop width and let it scroll inside its card, instead of squeezing labels together
-  const NARROW = () => window.innerWidth < 760;
-  const W = (host, min) => NARROW() ? Math.max(min, 760) : Math.max(min, Math.round((host.clientWidth || min) / (window.CHART_ZOOM || 1)));
+  // phones (user 12-04): each chart is laid out at the card's real width with its own phone layout (row labels above the bars,
+  // multi-panel figures 2 x 2, the key in rows at the top, long axis titles wrapped), never a cut-off desktop chart
+  const NARROW = () => window.innerWidth < 760, PH = NARROW;
+  const inner = host => { const cs = getComputedStyle(host); return Math.round((host.clientWidth || 320) - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0)); };
+  const W = (host, min) => PH() ? Math.max(260, inner(host)) : Math.max(min, Math.round((host.clientWidth || min) / (window.CHART_ZOOM || 1)));
+  // phone: split a <text> into lines (tspans) of at most maxW; returns the number of lines (always 1 on wider screens)
+  function wrap(t, maxW, lh = 15) {
+    if (!PH() || (t.getComputedTextLength() || 0) <= maxW) return 1;
+    const words = t.textContent.split(' '), x = t.getAttribute('x'); t.textContent = ''; let n = 0, ts = null;
+    const line = () => { ts = el('tspan', { x, dy: n ? lh : 0 }, t); n++; }; line();
+    for (const wd of words) { const prev = ts.textContent; ts.textContent = prev ? prev + ' ' + wd : wd;
+      if (prev && ts.getComputedTextLength() > maxW) { ts.textContent = prev; line(); ts.textContent = wd; } }
+    return n;
+  }
+  // phone: a one-line text that must stay on one line gets a smaller font until it fits
+  const shrink = (t, maxW) => { const n = t.getComputedTextLength() || 0; if (PH() && n > maxW) t.style.fontSize = (parseFloat(getComputedStyle(t).fontSize) * maxW / n).toFixed(1) + 'px'; return t; };
+  const setH = (svg, h) => { svg._h = Math.ceil(h); svg.setAttribute('viewBox', `0 0 ${svg._w} ${svg._h}`); };
 
   function frame(host, w, h) {
     host.innerHTML = '';
-    const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, role: 'img' }, host);
-    if (NARROW()) { svg.style.width = w + 'px'; svg.style.maxWidth = 'none'; host.style.overflowX = 'auto'; }
+    const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, role: 'img' }, host); svg._w = w; svg._h = h;
     const tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
     svg.tipOn = (node, html) => {
       node.style.cursor = 'default';
@@ -40,13 +53,28 @@
   function xAxis(svg, x0, x1, y, ticks, fmt, label) {
     const g = el('g', { class: 'grid' }, svg);
     ticks.forEach(t => { const x = x0 + (x1 - x0) * t.p; el('line', { x1: x, x2: x, y1: 20, y2: y }, g); el('text', { x, y: y + 16, 'text-anchor': 'middle', class: 'ax' }, svg, fmt(t.v)); });
-    if (label) el('text', { x: (x0 + x1) / 2, y: y + 34, 'text-anchor': 'middle', class: 'ax' }, svg, label);
+    if (!label) return 1;
+    return wrap(el('text', { x: PH() ? svg._w / 2 : (x0 + x1) / 2, y: y + 34, 'text-anchor': 'middle', class: 'ax' }, svg, label), svg._w - 4, 14);
   }
+  const L0 = 14;  // phone: left margin of the value axis (room for half of its first tick label)
   const scale = (lo, hi, a, b) => v => a + (b - a) * (v - lo) / (hi - lo);
   const niceTicks = (hi, n) => { const step = [1, 2, 2.5, 5, 10, 20, 25, 50, 100].find(s => hi / s <= n) || 100; const out = []; for (let v = 0; v <= hi + 1e-9; v += step) out.push(v); return out; };
 
   // horizontal bars: rows [{m, v, k, src}], value axis 0..max
   function hbars(host, rows, { max, min = 0, ticks = null, unit = '%', fmt = f1, label = 'average success rate (%, higher is better)', left = 190, gain = false }) {
+    if (PH()) {  // phone: the name above its bar, the gain on its own line under our bar
+      const w = W(host), svg = frame(host, w, 10), x = scale(min, max, L0, w - 58); let y = 4;
+      rows.forEach(r => { const col = C[r.k] || C.base;
+        const n = wrap(el('text', { x: 0, y: y + 13, class: 'lab' }, svg, r.m), w); y += 19 + (n - 1) * 15;
+        const bar = el('rect', { x: L0, y, width: Math.max(2, x(Math.max(min, r.v)) - L0), height: 20, rx: 4, fill: col }, svg);
+        el('text', { x: x(r.v) + 6, y: y + 14, class: 'val', fill: r.k === 'ours' ? C.ours : C.ink }, svg, fmt(r.v) + unit);
+        svg.tipOn(bar, `<b>${r.m}</b>: ${fmt(r.v)}${unit}<br>${r.src || ''}`); y += 20;
+        if (gain && r.k === 'ours') { const g = rows.filter(o => o !== r).map(o => `${r.v - o.v >= 0 ? '+' : '−'}${f1(Math.abs(r.v - o.v))} pp vs ${o.m}`).join(' · ');
+          const k = wrap(el('text', { x: L0, y: y + 17, class: 'val', fill: '#15803d', 'font-size': 13, 'font-weight': 800 }, svg, g), w - L0, 16); y += 6 + k * 16; }
+        y += 12; });
+      const n = xAxis(svg, L0, w - 58, y, (ticks || niceTicks(max, 5)).map(v => ({ v, p: (v - min) / (max - min) })), v => v, label);
+      return setH(svg, y + 40 + (n - 1) * 14);
+    }
     const w = W(host, 520), rh = 34, top = 14, right = gain ? 400 : 70, h = top + rows.length * rh + 44;
     const svg = frame(host, w, h), x = scale(min, max, left, w - right);
     xAxis(svg, left, w - right, top + rows.length * rh, (ticks || niceTicks(max, 5)).map(v => ({ v, p: (v - min) / (max - min) })), v => v, label);
@@ -71,6 +99,20 @@
       { m: 'Qwen3.8-27B (PEAR), accelerated', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
       { m: 'FlashRobo-27B', parts: [r.ours_tok / r.ours_tps, r.exec], k: 'ours' }];
     const think = rows.map(q => q.parts[0]);
+    if (PH()) {  // phone: the name above its bar, "14x faster ..." under our bar
+      const w = W(host), max = 20, x = scale(0, max, L0, w - 56), svg = frame(host, w, 10); let y = 4;
+      rows.forEach((row, i) => { const n = wrap(el('text', { x: 0, y: y + 13, class: 'lab' }, svg, row.m), w); y += 19 + (n - 1) * 15; let a = 0;
+        row.parts.forEach((p, j) => { const rc = el('rect', { x: x(a) + (j ? 1 : 0), y, width: Math.max(1, x(a + p) - x(a) - (j ? 1 : 0)), height: 22, rx: 4, fill: j === 0 ? C[row.k] : '#d9dbde' }, svg);
+          svg.tipOn(rc, `<b>${row.m}</b> · ${['thinking', 'executing the move'][j]}: ${f2(p)} s`); a += p; });
+        el('text', { x: x(a) + 6, y: y + 15, class: 'val' }, svg, f1(a) + ' s'); y += 22;
+        if (i === 2) { const g = el('text', { x: L0, y: y + 17, class: 'lab', fill: '#15803d' }, svg);
+          el('tspan', { style: 'font-weight:800' }, g, `${Math.round(think[0] / think[2])}× faster`); el('tspan', { 'font-weight': 500 }, g, ' thinking than plain Qwen3.8-27B (PEAR)');
+          y += 6 + wrap(g, w - L0) * 15; }
+        y += 12; });
+      const n = xAxis(svg, L0, w - 56, y, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds per decision round (lower is better)');
+      setH(svg, y + 40 + (n - 1) * 14);
+      return keyTR(svg, host, w, 15, [['Qwen3.8-27B (PEAR) thinking', C.pear, 'box'], ['FlashRobo-27B thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
+    }
     const w = W(host, 640), left = 270, right = 150, h = 190, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
     xAxis(svg, left, w - right, 150, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds per decision round (lower is better)');
     const names = ['thinking', 'executing the move'];
@@ -102,6 +144,7 @@
   // key in the figure's top-right corner, left of the budget toggle when that floats over the chart (user 12-03:
   // legend and toggle go into the empty top-right of the plot instead of stacking above it)
   function keyTR(svg, host, w, y, items) {
+    if (PH()) { svg._key = (svg._key || []).concat(items); return; }
     const seg = host.parentElement && host.parentElement.querySelector(':scope > .seg');
     const segW = seg && getComputedStyle(seg).position === 'absolute' ? seg.offsetWidth * w / (host.clientWidth || w) + 16 : 0;
     const g = el('g', {}, svg); let a = 0;
@@ -117,21 +160,43 @@
     g.setAttribute('transform', `translate(${w - segW - a - 4},0)`);
   }
 
+  // phone: the chart's key as rows at its top (the chart moved down under it)
+  function fin(host) {
+    const svg = host && host.querySelector(':scope > svg'); if (!PH() || !svg) return;
+    svg.querySelectorAll('text').forEach(t => { if (getComputedStyle(t).fill.replace(/\s/g, '') === 'rgb(255,255,255)') return;
+      t.style.paintOrder = 'stroke'; t.style.stroke = '#fff'; t.style.strokeWidth = '3.5px'; t.style.strokeLinejoin = 'round'; });
+    if (!svg._key) return;
+    const g = el('g', {}); while (svg.firstChild) g.appendChild(svg.firstChild); svg.appendChild(g);
+    const k = el('g', {}, svg), w = svg._w; let a = 0, y = 12;
+    svg._key.forEach(([t, c, shape]) => { const dx = shape === 'dash' ? 30 : 18, tx = el('text', { x: 0, y: 0, class: 'lab' }, k, t), tw = tx.getComputedTextLength() || t.length * 6.9;
+      if (a && a + dx + tw > w) { a = 0; y += 21; }
+      tx.setAttribute('x', a + dx); tx.setAttribute('y', y);
+      if (shape === 'dot') el('circle', { cx: a + 6, cy: y - 4, r: 6, fill: c }, k);
+      else if (shape === 'dash') el('line', { x1: a, x2: a + 24, y1: y - 4, y2: y - 4, stroke: c, 'stroke-width': 1.6, 'stroke-dasharray': '6 4' }, k);
+      else el('rect', { x: a, y: y - 10, width: 12, height: 12, rx: 3, fill: c }, k);
+      a += dx + tw + 16; });
+    const kh = y + 14; g.setAttribute('transform', `translate(0,${kh})`); setH(svg, svg._h + kh); svg._key = null;
+  }
+
   // Fig 2: tokens per episode, PEAR-27B -> FlashRobo-27B, one row per benchmark; only the token ratio is labelled (user 12-03)
   R['f-tok'] = (host, budget = '128k') => {
-    const T = D.tok[budget], ids = ['libero', 'dojo', 'pro', 'lab'];
-    const w = W(host, 640), left = 130, right = 140, rh = 46, top = 34, h = top + ids.length * rh + 44;  // room for "0.74× tokens"
+    const T = D.tok[budget], ids = ['libero', 'dojo', 'pro', 'lab'], ph = PH();
+    // phone: the benchmark name and the token ratio on a line above its dots
+    const w = W(host, 640), left = ph ? L0 : 130, right = ph ? 14 : 140, rh = ph ? 58 : 46, top = ph ? 4 : 34, h = top + ids.length * rh + 44;  // room for "0.74× tokens"
     // adaptive axis (user 12-03): from the 10k below the smallest value to the 10k above the largest
     const vals = ids.flatMap(id => T[id]), step = (Math.max(...vals) - Math.min(...vals) > 90 || w < 900) ? 20 : 10;
     const lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = lo + Math.ceil((Math.max(...vals) - lo) / step) * step;
     const x = scale(lo, hi, left, w - right), svg = frame(host, w, h), ticks = [];
     for (let v = lo; v <= hi + 1e-9; v += step) ticks.push({ v, p: (v - lo) / (hi - lo) });
-    xAxis(svg, left, w - right, top + ids.length * rh, ticks, v => v + 'k', 'average generated tokens per episode (lower is better)');
+    const nl = xAxis(svg, left, w - right, top + ids.length * rh, ticks, v => v + 'k', 'average generated tokens per episode (lower is better)');
+    if (ph) setH(svg, h + (nl - 1) * 14);
     keyTR(svg, host, w, 21, [[OURS, C.ours, 'dot'], [PEARN, C.pear, 'dot']]);
     ids.forEach((id, i) => {
-      const b = BN[id], y = top + i * rh + 20, [tp, to] = T[id];
-      el('rect', { x: 0, y: y - 11, width: 6, height: 22, rx: 3, fill: C[b.scen] }, svg);
-      el('text', { x: 14, y: y + 4, class: 'lab' }, svg, b.name);
+      const b = BN[id], y = top + i * rh + (ph ? 40 : 20), [tp, to] = T[id];
+      if (ph) { el('rect', { x: 0, y: y - 37, width: 6, height: 48, rx: 3, fill: C[b.scen] }, svg); el('text', { x: 14, y: y - 18, class: 'lab' }, svg, b.name);
+        el('text', { x: w, y: y - 18, 'text-anchor': 'end', class: 'val', fill: '#15803d', 'font-size': 14 }, svg, `${(to / tp).toFixed(2)}× tokens`).style.fontWeight = '800'; }
+      else { el('rect', { x: 0, y: y - 11, width: 6, height: 22, rx: 3, fill: C[b.scen] }, svg);
+      el('text', { x: 14, y: y + 4, class: 'lab' }, svg, b.name); }
       // arrow from PEAR's dot to ours, the head just outside the orange dot
       el('line', { x1: x(tp) - 9, x2: x(to) + 13, y1: y, y2: y, stroke: '#9aa0a6', 'stroke-width': 2 }, svg);
       el('path', { d: `M${x(to) + 19},${y - 6} L${x(to) + 11},${y} L${x(to) + 19},${y + 6}`, fill: 'none', stroke: '#9aa0a6', 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
@@ -139,7 +204,7 @@
       const o = el('circle', { cx: x(to), cy: y, r: 7, fill: C.ours, stroke: '#fff', 'stroke-width': 2 }, svg);
       svg.tipOn(p, `<b>${PEARN}</b> · ${b.name}<br>${f1(tp)}k tokens per episode`);
       svg.tipOn(o, `<b>${OURS}</b> · ${b.name}<br>${f1(to)}k tokens per episode`);
-      el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: '#15803d', 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`).style.fontWeight = '800';
+      if (!ph) el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: '#15803d', 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`).style.fontWeight = '800';
     });
   };
 
@@ -147,12 +212,16 @@
   R['f-budget'] = (host, budget = '128k') => {
     // co-author 12-03: one y axis per benchmark, starting just below PEAR-27B / ours so the gain is visible; a reference
     // bar below the axis start is drawn as a short stub with its value, and a zigzag on the axis marks the cut
-    const ids = ['libero', 'dojo', 'pro', 'lab'], V = D.vla || [], w = W(host, 640), top = 48, bottom = 262, h = bottom + 50, svg = frame(host, w, h);
+    // phone: the four panels as 2 x 2
+    const ph = PH(), ids = ['libero', 'dojo', 'pro', 'lab'], V = D.vla || [], w = W(host, 640), top0 = ph ? 40 : 48, bottom0 = ph ? 230 : 262, rowH = bottom0 - top0 + 80;
+    const h = ph ? bottom0 + rowH + 50 : bottom0 + 50, svg = frame(host, w, h), ncol = ph ? 2 : ids.length;
     keyTR(svg, host, w, 21, [[OURS, C.ours, 'box'], [PEARN, C.pear, 'box']].concat(V.map(v => [v.name, v.col, 'box'])));
-    const ym = (top + bottom) / 2; el('text', { x: 13, y: ym, transform: `rotate(-90 13 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, 'avg. success (%), higher is better');
-    const L = 30, gap = 16, x00 = 22, pw = (w - x00 - 6 - gap * (ids.length - 1)) / ids.length;
+    const L = 30, gap = 16, x00 = 22, pw = (w - x00 - 6 - gap * (ncol - 1)) / ncol;
+    for (let r = 0; r < ids.length / ncol; r++) { const ym = (top0 + bottom0) / 2 + r * rowH;
+      el('text', { x: 13, y: ym, transform: `rotate(-90 13 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, ph ? 'avg. success (%)' : 'avg. success (%), higher is better'); }
     ids.forEach((id, i) => {
-      const b = BN[id], x0 = x00 + i * (pw + gap), [sp, so] = D.succ[budget][id], d = so - sp;
+      const top = top0 + Math.floor(i / ncol) * rowH, bottom = bottom0 + Math.floor(i / ncol) * rowH;
+      const b = BN[id], x0 = x00 + (i % ncol) * (pw + gap), [sp, so] = D.succ[budget][id], d = so - sp;
       const refs = V.map(v => v.v[id]).filter(v => v != null);
       const lo = Math.max(0, Math.floor((Math.min(sp, so) - 12) / 5) * 5);
       const hi = Math.min(100, Math.ceil((Math.max(sp, so, ...refs.filter(v => v >= lo)) + 6) / 5) * 5);
@@ -164,17 +233,18 @@
       el('line', { x1: x0 + L, x2: x0 + pw, y1: bottom, y2: bottom, stroke: '#c9ccd0' }, svg);
       if (lo > 0) el('path', { d: `M${x0 + L - 8},${bottom + 2} l3,-5 l3,5 l3,-5 l3,5`, fill: 'none', stroke: C.mut, 'stroke-width': 1.3 }, svg);
       // bars sit left in the panel so the green gain right of our value stays inside it
-      const inner = pw - L - 8, bw = Math.min(40, inner * 0.17), g4 = 4, x0s = x0 + L + 8;
       const bars = V.map(v => [v.name, v.v[id], v.col, 0, v.note[id] || '']).concat([[PEARN, sp, C.pear, -1, ''], [OURS, so, C.ours, 1, '']]);
+      const inner = pw - L - 8, g4 = 4, bw = ph ? Math.min(40, (inner - 4 - g4 * (bars.length - 1)) / bars.length) : Math.min(40, inner * 0.17), x0s = x0 + L + (ph ? 4 : 8);
       bars.forEach(([nm, v, c, side, note], j) => {
         const xb = x0s + j * (bw + g4);
         if (v == null) { el('text', { x: xb + bw / 2, y: bottom - 6, 'text-anchor': 'middle', class: 'ax', 'font-size': 10 }, svg, 'n/a'); return; }
         const below = v < lo, yv = below ? bottom - 6 : y(v), rc = el('rect', { x: xb, y: yv, width: bw, height: bottom - yv, rx: 3, fill: c }, svg);
-        const t = el('text', { x: xb + bw / 2, y: yv - 7, 'text-anchor': 'middle', class: 'val', fill: side === 0 ? C.mut : C.ink, 'font-size': side === 0 ? 11 : 12.5 }, svg, f1(v) + note);
+        const t = el('text', { x: xb + bw / 2, y: yv - 7, 'text-anchor': 'middle', class: 'val', fill: side === 0 ? C.mut : C.ink, 'font-size': ph ? 10.5 : side === 0 ? 11 : 12.5 }, svg, f1(v) + note);
         svg.tipOn(rc, `<b>${nm}</b> · ${b.name}${side ? ` · ${budget} budget` : ''}: ${f1(v)}%${note ? ' (see caption)' : ''}${below ? ' (below this axis start)' : ''}`);
         if (side > 0) el('text', pw < 230 ? { x: xb + bw / 2, y: Math.min(yv, sp < lo ? bottom - 6 : y(sp)) - 24, 'text-anchor': 'middle', class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 13, 'font-weight': 800 }  // narrow panel: the gain above the value
           : { x: xb + bw / 2 + (t.getComputedTextLength() || 30) / 2 + 5, y: yv - 7, class: 'val', fill: d >= 0 ? '#15803d' : C.ink, 'font-size': 15, 'font-weight': 800 }, svg,
           `${d >= 0 ? '+' : '−'}${f1(Math.abs(d))} pp`);
+        if (side > 0 && ph) { const gt = svg.lastChild, gw = gt.getComputedTextLength() || 60, cx = Math.min(xb + bw / 2, x0 + pw - gw / 2); gt.setAttribute('x', cx); }
       });
       // the test-setting strip spans the whole panel (user 12-03), the name centred under it
       const cx = x0 + L + (pw - L) / 2;
@@ -208,21 +278,22 @@
   };
   R['f-e2e'] = host => {
     // user 12-03: one solid bar per row (no two-tone range), plain SGLang light grey, no "estimate" marks
-    const rows = D.e2e, w = W(host, 300), left = 10, svg = frame(host, w, 26 + rows.length * 48 + 20), x = scale(0, 1200, left, w - 175);
+    const ph = PH(), rows = D.e2e, w = W(host, 300), left = 10, svg = frame(host, w, 26 + rows.length * 48 + 20), x = scale(0, 1200, left, w - (ph ? 92 : 175));  // phone: the gain on the name's line
     const col = r => r.k === 'ours' ? C.ours : r.k === 'est' ? '#c9ccd0' : C.pear;
     rows.forEach((r, i) => { const y = 30 + i * 48, v = (r.lo + r.hi) / 2;
       el('text', { x: left, y: y - 7, class: 'lab' }, svg, r.label);
       const rc = el('rect', { x: left, y, width: x(v) - left, height: 18, rx: 4, fill: col(r) }, svg);
       const vt = el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${int(r.lo)}–${int(r.hi)}`);
       if (r.k === 'ours') { const sp = r.sp;  // user 12-03: the gain, green bold (1.7x = mean of the four per-benchmark ratios, as in the text)
-        el('text', { x: x(v) + 14 + (vt.getComputedTextLength() || 60), y: y + 13, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, `${r.spText || f1(sp) + '×'} faster`); }
+        el('text', ph ? { x: w, y: y - 7, 'text-anchor': 'end', class: 'val', fill: '#15803d', 'font-weight': 800 } : { x: x(v) + 14 + (vt.getComputedTextLength() || 60), y: y + 13, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, `${r.spText || f1(sp) + '×'} faster`); }
       svg.tipOn(rc, `${r.label}: ${int(r.lo)}–${int(r.hi)} tok/s, prompts up to 16k, prefill excluded`); });
-    el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, prompts up to 16k, prefill excluded (higher is better)');
+    const nl = wrap(el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, prompts up to 16k, prefill excluded (higher is better)'), w - left, 14);
+    if (ph) setH(svg, 26 + rows.length * 48 + 20 + (nl - 1) * 14);
   };
   const CTX_COL = { libero: '#2563eb', pro: '#d97706', lab: '#7c3aed', dojo: '#0d9488' };  // validated: CVD and contrast pass (dataviz validator)
   R['f-ctx'] = host => {
     // user 12-03: only the measured range (0-64k), measured points large, the fit thin and dashed
-    const XM = 64, K = c => c / 1024, w = W(host, 640), h = 268, left = 58, right = 124, top = 12, bottom = 222, svg = frame(host, w, h), X = scale(0, XM, left, w - right);
+    const ph = PH(), XM = 64, K = c => c / 1024, w = W(host, 640), h = 268, left = ph ? 50 : 58, right = ph ? 14 : 124, top = 12, bottom = 222, svg = frame(host, w, h), X = scale(0, XM, left, w - right);
     const S = D.ctx.series.map(s => {
       const meas = s.meas.filter(([c]) => K(c) <= XM + 1e-9), fit = []; let prev = null;
       for (const [c, v] of s.fit) { if (K(c) <= XM) fit.push([K(c), v]); else { if (prev) fit.push([XM, prev[1] + (v - prev[1]) * (XM - K(prev[0])) / (K(c) - K(prev[0]))]); break; } prev = [c, v]; }
@@ -242,11 +313,24 @@
     S.forEach(s => s.meas.forEach(([c, v]) => { const d = el('circle', { cx: X(K(c)), cy: Y(v), r: 4.6, fill: s._col, stroke: '#fff', 'stroke-width': 1.2 }, svg);
       svg.tipOn(d, `${BN[s.b].name} · ${(c / 1024).toFixed(0)}k context: ${v} tok/s (measured)`); }));
     const ends = S.slice().sort((a, b) => a._y - b._y); ends.forEach((s, i) => { if (i && s._y - ends[i - 1]._y < 15) s._y = ends[i - 1]._y + 15; });
-    ends.forEach(s => { el('circle', { cx: X(XM) + 13, cy: s._y - 4, r: 5, fill: s._col }, svg);  // a dot of the series' colour as its legend mark
+    if (ph) keyTR(svg, host, w, 21, S.map(s => [BN[s.b].name, s._col, 'dot']));  // phone: the series names go to the key
+    else ends.forEach(s => { el('circle', { cx: X(XM) + 13, cy: s._y - 4, r: 5, fill: s._col }, svg);  // a dot of the series' colour as its legend mark
       el('text', { x: X(XM) + 23, y: s._y, class: 'lab' }, svg, BN[s.b].name); });
     keyTR(svg, host, w, 21, [['measured', C.mut, 'dot'], ['fit', C.mut, 'dash']]);
   };
   R['f-water'] = host => {
+    if (PH()) {  // phone: each step's name above its bar
+      const WT = D.water, w = W(host), max = 20, x = scale(0, max, L0, w - 100), svg = frame(host, w, 10); let y = 4;
+      WT.forEach((s, i) => { const prev = i ? WT[i - 1].s : null, col = i > 1 ? C.ours : C.pear;
+        const n = wrap(el('text', { x: 0, y: y + 13, class: 'lab' }, svg, s.label), w); y += 19 + (n - 1) * 15;
+        if (prev) el('rect', { x: x(s.s), y, width: x(prev) - x(s.s), height: 22, rx: 4, fill: C.ours, opacity: .18 }, svg);
+        const rc = el('rect', { x: L0, y, width: x(s.s) - L0, height: 22, rx: 4, fill: col }, svg);
+        const vt = el('text', { x: x(prev || s.s) + 6, y: y + 15, class: 'val' }, svg, `${f2(s.s)} s`);
+        if (i) el('tspan', { fill: '#15803d', style: 'font-weight:800' }, vt, `  ${(WT[0].s / s.s).toFixed(1)}×`);
+        svg.tipOn(rc, `<b>${s.label}</b><br>${f2(s.s)} s · ${s.note}`); y += 34; });
+      const n = xAxis(svg, L0, w - 100, y - 6, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds of thinking per decision, LIBERO (lower is better)');
+      return setH(svg, y + 34 + (n - 1) * 14);
+    }
     const WT = D.water, w = W(host, 640), left = 440, right = 130, rh = 40, h = 20 + WT.length * rh + 40, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
     xAxis(svg, left, w - right, 20 + WT.length * rh, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds of thinking per decision, LIBERO (lower is better)');
     WT.forEach((s, i) => { const y = 20 + i * rh + 6, prev = i ? WT[i - 1].s : null, col = i > 1 ? C.ours : C.pear;
@@ -258,11 +342,14 @@
       svg.tipOn(rc, `<b>${s.label}</b><br>${f2(s.s)} s · ${s.note}`); });
   };
   R['f-hz'] = host => {
-    const rows = D.hz, w = W(host, 640), left = 130, right = 70, rh = 56, T0 = 40, h = T0 + rows.length * rh + 40, max = 1.5, x = scale(0, max, left, w - right), svg = frame(host, w, h);
+    // phone: the name above its two bars
+    const ph = PH(), rows = D.hz, w = W(host, 640), left = ph ? 14 : 130, right = 70, rh = ph ? 72 : 56, T0 = ph ? 6 : 40, h = T0 + rows.length * rh + 40, max = 1.5, x = scale(0, max, left, w - right), svg = frame(host, w, h);
     keyTR(svg, host, w, 16, [[OURS, C.ours, 'box'], ['Qwen3.8-27B (PEAR), accelerated', C.pear, 'box']]);  // user 12-03: the figure needs a legend
-    xAxis(svg, left, w - right, T0 + rows.length * rh, [0, .5, 1, 1.5].map(v => ({ v, p: v / max })), v => v, 'median decisions per second, first token + thinking (higher is better)');
-    rows.forEach((r, i) => { const b = BN[r.b], y = T0 + i * rh;
-      el('rect', { x: 0, y: y + 4, width: 6, height: 42, rx: 3, fill: C[b.scen] }, svg); el('text', { x: 14, y: y + 29, class: 'lab' }, svg, b.name);
+    const nl = xAxis(svg, left, w - right, T0 + rows.length * rh, [0, .5, 1, 1.5].map(v => ({ v, p: v / max })), v => v, 'median decisions per second, first token + thinking (higher is better)');
+    if (ph) setH(svg, h + (nl - 1) * 14);
+    rows.forEach((r, i) => { const b = BN[r.b], y = T0 + i * rh + (ph ? 20 : 0);
+      if (ph) { el('rect', { x: 0, y: y - 18, width: 6, height: 64, rx: 3, fill: C[b.scen] }, svg); el('text', { x: 14, y: y - 4, class: 'lab' }, svg, b.name); }
+      else { el('rect', { x: 0, y: y + 4, width: 6, height: 42, rx: 3, fill: C[b.scen] }, svg); el('text', { x: 14, y: y + 29, class: 'lab' }, svg, b.name); }
       [['Qwen3.8-27B (PEAR), accelerated', r.pear, 'pear'], ['FlashRobo-27B', r.ours, 'ours']].forEach(([n, v, k], j) => { const rc = el('rect', { x: left, y: y + 4 + j * 22, width: x(v) - left, height: 18, rx: 4, fill: C[k] }, svg);
         el('text', { x: x(v) + 6, y: y + 17 + j * 22, class: 'val', fill: k === 'ours' ? C.ours : C.ink }, svg, f2(v) + ' Hz'); svg.tipOn(rc, `<b>${n}</b> · ${b.name}: ${f2(v)} decisions / s`); }); });
   };
@@ -288,30 +375,34 @@
   // Figure 7: time per decoding step, SGLang + DFlash (many small kernels) vs the megakernel (one launch)
   R['f-launch'] = host => {
     // co-authors 12-03: label "SGLang (with DFlash)" (a "+" read like 4.6 + 3.6), and a brace under its bar with the total
-    const L = D.launch, w = W(host, 640), left = 235, right = 30, max = 9, svg = frame(host, w, 240), x = scale(0, max, left, w - right);
-    xAxis(svg, left, w - right, 192, [0, 2, 4, 6, 8].map(v => ({ v, p: v / max })), v => v + ' ms', 'milliseconds per decoding step, draft + verify (lower is better)');
+    // phone: the names above their bars, the totals under them
+    const ph = PH(), L = D.launch, w = W(host, 640), left = ph ? L0 : 235, right = ph ? 14 : 30, max = 9, svg = frame(host, w, ph ? 284 : 240), x = scale(0, max, left, w - right);
+    const nl = xAxis(svg, left, w - right, ph ? 236 : 192, [0, 2, 4, 6, 8].map(v => ({ v, p: v / max })), v => v + ' ms', 'milliseconds per decoding step, draft + verify (lower is better)');
     const mk = L.mk_ms, ov = L.sg_ms - L.mk_ms, tot = L.sg_ms;
-    const rows = [{ m: 'SGLang (with DFlash)', sub: `~${L.sg_kernels.toLocaleString()} kernels; ${Math.round(L.short10)}% < 10 µs`, y: 28, parts: [[mk, C.pear, 'computation'], [ov, '#c9ccd0', 'kernel launch + sync overhead']] },
-                  { m: 'MegaKernel-TP2 (ours)', sub: '1 kernel per step', y: 128, parts: [[mk, C.ours, 'one persistent kernel']] }];
+    if (ph) setH(svg, 284 + (nl - 1) * 14);
+    const rows = [{ m: 'SGLang (with DFlash)', sub: `~${L.sg_kernels.toLocaleString()} kernels; ${Math.round(L.short10)}% < 10 µs`, y: ph ? 40 : 28, parts: [[mk, C.pear, 'computation'], [ov, '#c9ccd0', 'kernel launch + sync overhead']] },
+                  { m: 'MegaKernel-TP2 (ours)', sub: '1 kernel per step', y: ph ? 160 : 128, parts: [[mk, C.ours, 'one persistent kernel']] }];
     rows.forEach(r => { const y = r.y; let a = 0;
-      el('text', { x: left - 10, y: y + 13, 'text-anchor': 'end', class: 'lab' }, svg, r.m);
-      el('text', { x: left - 10, y: y + 30, 'text-anchor': 'end', class: 'ax' }, svg, r.sub);
+      if (ph) { el('text', { x: 0, y: y - 22, class: 'lab' }, svg, r.m); el('text', { x: 0, y: y - 7, class: 'ax' }, svg, r.sub); }
+      else { el('text', { x: left - 10, y: y + 13, 'text-anchor': 'end', class: 'lab' }, svg, r.m);
+      el('text', { x: left - 10, y: y + 30, 'text-anchor': 'end', class: 'ax' }, svg, r.sub); }
       r.parts.forEach(([v, c, nm], j) => { const rc = el('rect', { x: x(a) + (j ? 2 : 0), y, width: x(a + v) - x(a) - (j ? 2 : 0), height: 30, rx: 4, fill: c }, svg);
         // the label fits inside its segment: full name, else the short one ("overhead"), else a smaller font (user 12-03)
-        const segW = x(a + v) - x(a) - 12, short = { 'kernel launch + sync overhead': 'launch + sync overhead' }[nm] || nm;
+        const segW = x(a + v) - x(a) - 12, short = { 'kernel launch + sync overhead': 'launch + sync overhead', 'one persistent kernel': 'one kernel' }[nm] || nm;
+        const tiny = { 'kernel launch + sync overhead': 'overhead', computation: 'compute', 'one persistent kernel': 'one kernel' }[nm] || nm;
         const t = el('text', { x: (x(a) + x(a + v)) / 2, y: y + 20, 'text-anchor': 'middle', class: 'val', fill: j ? C.ink : '#fff', 'font-size': 12.5 }, svg, `${nm} · ${f1(v)} ms`);
         if ((t.getComputedTextLength() || 0) > segW) { t.textContent = `${short} · ${f1(v)} ms`;
-          if ((t.getComputedTextLength() || 0) > segW) t.textContent = `overhead · ${f1(v)} ms`;
-          const n = t.getComputedTextLength() || 0; if (n > segW) t.setAttribute('font-size', (12.5 * segW / n).toFixed(1)); }
+          if ((t.getComputedTextLength() || 0) > segW) t.textContent = `${tiny} · ${f1(v)} ms`;
+          const n = t.getComputedTextLength() || 0; if (n > segW) t.style.fontSize = (12.5 * segW / n).toFixed(1) + 'px'; }
         svg.tipOn(rc, `<b>${r.m}</b>: ${nm}, ${f1(v)} ms`); a += v; });
     });
     // the brace under the SGLang bar: both segments are one step's time, summed
-    const bx0 = x(0), bx1 = x(tot), by = 64, bm = (bx0 + bx1) / 2, bh = 9;
+    const bx0 = x(0), bx1 = x(tot), by = rows[0].y + 36, bm = (bx0 + bx1) / 2, bh = 9;
     el('path', { d: `M${bx0},${by} q0,${bh} ${bh},${bh} L${bm - bh},${by + bh} q${bh},0 ${bh},${bh} q0,-${bh} ${bh},-${bh} L${bx1 - bh},${by + bh} q${bh},0 ${bh},-${bh}`,
       fill: 'none', stroke: C.ink, 'stroke-width': 1.4 }, svg);
-    el('text', { x: bm, y: by + bh * 2 + 17, 'text-anchor': 'middle', class: 'val', fill: C.ink, 'font-size': 13.5, 'font-weight': 700 }, svg,
-      `total ${f1(mk)} + ${f1(ov)} = ${f1(tot)} ms per step`);
-    el('text', { x: x(mk) + 8, y: 128 + 20, class: 'val', fill: C.ink, 'font-size': 13.5, 'font-weight': 700 }, svg, `total ${f1(mk)} ms per step`);
+    shrink(el('text', { x: ph ? w / 2 : bm, y: by + bh * 2 + 17, 'text-anchor': 'middle', class: 'val', fill: C.ink, 'font-size': 13.5, 'font-weight': 700 }, svg,
+      `total ${f1(mk)} + ${f1(ov)} = ${f1(tot)} ms per step`), w - 4);
+    el('text', ph ? { x: left, y: rows[1].y + 30 + 19, class: 'val', fill: C.ink, 'font-size': 13.5, 'font-weight': 700 } : { x: x(mk) + 8, y: 128 + 20, class: 'val', fill: C.ink, 'font-size': 13.5, 'font-weight': 700 }, svg, `total ${f1(mk)} ms per step`);
   };
   R['f-tp'] = host => {
     const w = W(host, 640), h = 210, svg = frame(host, w, h), cfg = [['1 GPU', 1], ['TP2 (measured)', 2], ['TP4 (design)', 4]];
@@ -353,13 +444,14 @@
   }
 
   function draw() {
-    document.querySelectorAll('[data-chart]').forEach(host => { const f = R[host.dataset.chart]; if (f) f(host); });
+    const run = (name, host, arg) => { R[name](host, arg); fin(host); };
+    document.querySelectorAll('[data-chart]').forEach(host => { if (R[host.dataset.chart]) run(host.dataset.chart, host); });
     document.querySelectorAll('.seg[data-for]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.onclick = () => {
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      R[seg.dataset.for](document.querySelector(`[data-chart="${seg.dataset.for}"]`), b.dataset.v); }));
+      run(seg.dataset.for, document.querySelector(`[data-chart="${seg.dataset.for}"]`), b.dataset.v); }));
     // a toggle whose pre-selected button is not the renderer's default (the appendix opens on 256k) draws that budget at once
     document.querySelectorAll('.seg[data-for]').forEach(seg => { const on = seg.querySelector('button.on'), host = document.querySelector(`[data-chart="${seg.dataset.for}"]`);
-      if (on && host && R[seg.dataset.for]) R[seg.dataset.for](host, on.dataset.v); });
+      if (on && host && R[seg.dataset.for]) run(seg.dataset.for, host, on.dataset.v); });
     table();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', draw); else draw();
