@@ -1,5 +1,7 @@
 # Evaluation
 
+📄 [Paper](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf) &nbsp;·&nbsp; 🌐 [Project page](https://xiyuanyang45.github.io/FlashRobo/#post) &nbsp;·&nbsp; 🤗 [Models](https://huggingface.co/collections/DCTR/flashrobo-6b1224b4b49760f678db3fc1) &nbsp;·&nbsp; 🏠 [Repository](../README.md)
+
 This folder evaluates FlashRobo-27B ([DCTR/FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B)) and its
 baseline PEAR-27B ([mit-han-lab/Qwen3.8-27B-PEAR](https://huggingface.co/mit-han-lab/Qwen3.8-27B-PEAR), the final
 release) on four simulated manipulation benchmarks. Every number on the

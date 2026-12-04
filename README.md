@@ -11,7 +11,7 @@
 
 📄 [**Paper**](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf) &nbsp;|&nbsp;
 🌐 [**Project page**](https://xiyuanyang45.github.io/FlashRobo/) &nbsp;|&nbsp;
-🤗 [**Models**](#-models) &nbsp;|&nbsp;
+🤗 [**Models**](https://huggingface.co/collections/DCTR/flashrobo-6b1224b4b49760f678db3fc1) &nbsp;|&nbsp;
 📊 [**Full results**](https://xiyuanyang45.github.io/FlashRobo/#post) &nbsp;|&nbsp;
 📝 [**Citation**](#-citation)
 
@@ -190,8 +190,9 @@ Hugging Face follow the license of their base model.
   author       = {Yang, Xiyuan and Chen, Lingjie and Liu, Pinxin and Yang, Shentao and Wei, Tianxin and Li, Chenyue and
                   Ning, Xuying and Li, Yuejia and Lyu, Jing and Zhang, Jianshu and Li, Bingxuan and Pan, Rui and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
   year         = {2026},
-  howpublished = {\url{https://xiyuanyang45.github.io/FlashRobo/}},
-  note         = {Code: https://github.com/xiyuanyang45/FlashRobo}
+  howpublished = {Technical report},
+  url          = {https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf},
+  note         = {Project page: \url{https://xiyuanyang45.github.io/FlashRobo/}, code: \url{https://github.com/xiyuanyang45/FlashRobo}}
 }
 ```
 

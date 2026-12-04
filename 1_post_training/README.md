@@ -1,7 +1,9 @@
 # ① Efficient-Reasoning Post-Training
 
+📄 [Paper](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf) &nbsp;·&nbsp; 🌐 [Project page](https://xiyuanyang45.github.io/FlashRobo/#post) &nbsp;·&nbsp; 🤗 [FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B) &nbsp;·&nbsp; 🏠 [Repository](../README.md)
+
 RL post-training that makes Qwen3.8-27B-PEAR reason with fewer tokens while succeeding more often. The output is
-[DCTR/FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B): 0.58× the tokens and +4.4 pp success on average
+[DCTR/FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B): 0.66× the tokens and +4.4 pp success on average
 ([project page, Section 2.1](https://xiyuanyang45.github.io/FlashRobo/#post)).
 
 **Contents**

@@ -1,5 +1,7 @@
 # Benchmarks: how the page's deployment numbers were measured
 
+📄 [Paper](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf) &nbsp;·&nbsp; 🌐 [Project page](https://xiyuanyang45.github.io/FlashRobo/#mk) &nbsp;·&nbsp; 🤗 [FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) &nbsp;·&nbsp; 🏠 [Repository](../../README.md)
+
 All numbers below were measured on one machine with 2x NVIDIA B300 (148 SMs each, NVLink), one request at a time.
 Both systems serve the same weights: [FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) and the
 [FlashRobo-27B-DFlash2](https://huggingface.co/DCTR/FlashRobo-27B-DFlash2) drafter (block size 8). Both use a BF16 KV

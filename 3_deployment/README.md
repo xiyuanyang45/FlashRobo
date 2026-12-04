@@ -1,5 +1,7 @@
 # ③ Deployment Optimization
 
+📄 [Paper](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf) &nbsp;·&nbsp; 🌐 [Project page](https://xiyuanyang45.github.io/FlashRobo/#mk) &nbsp;·&nbsp; 🤗 [FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) &nbsp;·&nbsp; 🏠 [Repository](../README.md)
+
 Serves FlashRobo-27B for one robot at a time (batch size one) on two B300 GPUs. With the NVFP4 checkpoint, the DFlash2
 drafter and our TP2 decode megakernel it decodes at **1,000+ tokens/s per request**
 ([project page, Section 2.3](https://xiyuanyang45.github.io/FlashRobo/#mk)).

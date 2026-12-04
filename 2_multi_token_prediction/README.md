@@ -1,5 +1,7 @@
 # ② Multi-Token Prediction
 
+📄 [Paper](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf) &nbsp;·&nbsp; 🌐 [Project page](https://xiyuanyang45.github.io/FlashRobo/#draft) &nbsp;·&nbsp; 🤗 [FlashRobo-27B-DFlash2](https://huggingface.co/DCTR/FlashRobo-27B-DFlash2) &nbsp;·&nbsp; 🏠 [Repository](../README.md)
+
 Trains the drafter that lets the 27B policy decode several tokens per forward pass. The output is
 [DCTR/FlashRobo-27B-DFlash2](https://huggingface.co/DCTR/FlashRobo-27B-DFlash2), the drafter of
 [DCTR/FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B). With it, FlashRobo-27B accepts **4.06 tokens per
