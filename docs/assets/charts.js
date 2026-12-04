@@ -24,6 +24,19 @@
   const fx = (e, cls, vars) => { if (!e) return e; cls.split(' ').forEach(c => e.classList.add(c));
     for (const k in vars || {}) e.style.setProperty('--' + k, typeof vars[k] === 'number' ? (k === 'dx' || k === 'len' ? vars[k] + 'px' : vars[k].toFixed(3) + 's') : vars[k]);
     return e; };
+  // user 12-04: a gain as a chip instead of a run of green text: a rounded light-green pill, the number bold green, the
+  // rest grey, optionally a dot in the comparator's colour; parts = [[text, bold?]]; returns { g, w }
+  function chip(svg, x, cy, parts, o = {}) {
+    const good = o.good !== false, H = 22, padL = o.dot ? 21 : 10, padR = 10, g = el('g', {}, svg);
+    const bg = el('rect', { y: cy - H / 2, height: H, rx: H / 2, fill: good ? '#e8f6ed' : '#f1f2f3', stroke: good ? 'rgba(21,128,61,.28)' : '#d9dbde', 'stroke-width': 1 }, g);
+    const dot = o.dot ? el('circle', { cy, r: 4.5, fill: o.dot }, g) : null, t = el('text', { y: cy + 4.5 }, g);
+    parts.forEach(([txt, b]) => { el('tspan', {}, t, txt).style.cssText = b ? `fill:${good ? '#15803d' : C.ink};font:800 13px Inter,sans-serif` : 'fill:#4b5056;font:600 12.5px Inter,sans-serif'; });
+    const tw = t.getComputedTextLength() || parts.reduce((a, [txt]) => a + txt.length * 7, 0), w = padL + tw + padR, x0 = o.anchor === 'end' ? x - w : x;
+    bg.setAttribute('x', x0); bg.setAttribute('width', w); t.setAttribute('x', x0 + padL); if (dot) dot.setAttribute('cx', x0 + 11);
+    if (o.t0 != null) fx(g, 'fxv', { t0: o.t0 });
+    return { g, w };
+  }
+  const ppParts = (d, name) => [[`${d >= 0 ? '+' : '−'}${f1(Math.abs(d))} pp`, 1], [` vs ${name}`]];
   // charts are laid out at their container's real width (fixed font sizes), never narrower than their design width
   // v2 page (12-03): window.CHART_ZOOM > 1 draws every chart in a narrower box that the browser scales up, so marks,
   // lines and labels come out that much bigger; 1 (the article) keeps today's sizes
@@ -78,8 +91,10 @@
         const bar = fx(el('rect', { x: L0, y, width: Math.max(2, x(Math.max(min, r.v)) - L0), height: 20, rx: 4, fill: col }, svg), 'bx', { t0: i * 0.04 });
         el('text', { x: x(r.v) + 6, y: y + 14, class: 'val', fill: r.k === 'ours' ? C.ours : C.ink }, svg, fmt(r.v) + unit);
         svg.tipOn(bar, `<b>${r.m}</b>: ${fmt(r.v)}${unit}<br>${r.src || ''}`); y += 20;
-        if (gain && r.k === 'ours') { const g = rows.filter(o => o !== r).map(o => `${r.v - o.v >= 0 ? '+' : '−'}${f1(Math.abs(r.v - o.v))} pp vs ${o.m}`).join(' · ');
-          const k = wrap(el('text', { x: L0, y: y + 17, class: 'val', fill: '#15803d', 'font-size': 13, 'font-weight': 800 }, svg, g), w - L0, 16); y += 6 + k * 16; }
+        if (gain && r.k === 'ours') { let cx = L0, cy = y + 19;  // the gains as chips under our bar, wrapping
+          rows.filter(o => o !== r).forEach(o => { const c = chip(svg, cx, cy, ppParts(r.v - o.v, o.m), { dot: C[o.k] || C.base, good: r.v >= o.v, t0: 0.55 });
+            if (cx > L0 && cx + c.w > w) { c.g.setAttribute('transform', `translate(${L0 - cx},28)`); cy += 28; cx = L0 + c.w + 8; } else cx += c.w + 8; });
+          y = cy + 6; }
         y += 12; });
       const n = xAxis(svg, L0, w - 58, y, (ticks || niceTicks(max, 5)).map(v => ({ v, p: (v - min) / (max - min) })), v => v, label);
       return setH(svg, y + 40 + (n - 1) * 14);
@@ -93,9 +108,12 @@
       const bar = fx(el('rect', { x: left, y, width: Math.max(2, x(Math.max(min, r.v)) - left), height: 22, rx: 4, fill: col }, svg), 'bx', { t0: i * 0.04 });
       el('text', { x: x(r.v) + 6, y: y + 15, class: 'val', fill: r.k === 'ours' ? C.ours : C.ink }, svg, fmt(r.v) + unit);
       svg.tipOn(bar, `<b>${r.m}</b>: ${fmt(r.v)}${unit}<br>${r.src || ''}`);
-      // user 12-03: how much Ours exceeds each comparator, green and bold right of our value
-      if (gain && r.k === 'ours') { const g = rows.filter(o => o !== r).map(o => `${r.v - o.v >= 0 ? '+' : '−'}${f1(Math.abs(r.v - o.v))} pp vs ${o.m}`).join('; ');
-        el('text', { x: x(r.v) + 62, y: y + 15, class: 'val', fill: '#15803d', 'font-size': 14, 'font-weight': 800 }, svg, g); }
+      // how much Ours exceeds each comparator (user 12-03); user 12-04: a dashed guide where each comparator ends, running
+      // down across our bar, and the gaps as chips right of our value
+      if (gain && r.k === 'ours') { const others = rows.filter(o => o !== r); let cx = x(r.v) + 62;
+        others.forEach(o => { const gx = x(Math.max(min, o.v));
+          fx(el('line', { x1: gx, x2: gx, y1: top + rows.indexOf(o) * rh + 28, y2: y + 22, stroke: C.ink, 'stroke-opacity': .5, 'stroke-width': 1.2, 'stroke-dasharray': '3 3' }, svg), 'fxv', { t0: 0.45 }); });
+        others.forEach(o => { cx += chip(svg, cx, y + 11, ppParts(r.v - o.v, o.m), { dot: C[o.k] || C.base, good: r.v >= o.v, t0: 0.55 }).w + 8; }); }
     });
   }
 
@@ -116,9 +134,7 @@
         row.parts.forEach((p, j) => { const rc = fx(el('rect', { x: x(a) + (j ? 1 : 0), y, width: Math.max(1, x(a + p) - x(a) - (j ? 1 : 0)), height: 22, rx: 4, fill: j === 0 ? C[row.k] : '#d9dbde' }, svg), 'bx race', { t0: a * K, dur: p * K });
           svg.tipOn(rc, `<b>${row.m}</b> · ${['thinking', 'executing the move'][j]}: ${f2(p)} s`); a += p; });
         fx(el('text', { x: x(a) + 6, y: y + 15, class: 'val' }, svg, f1(a) + ' s'), 'fxv', { t0: a * K }); y += 22;
-        if (i === 2) { const g = fx(el('text', { x: L0, y: y + 17, class: 'lab', fill: '#15803d' }, svg), 'fxv', { t0: a * K + 0.15 });
-          el('tspan', { style: 'font-weight:800' }, g, `${Math.round(think[0] / think[2])}× faster`); el('tspan', { 'font-weight': 500 }, g, ' thinking than plain Qwen3.8-27B (PEAR)');
-          y += 6 + wrap(g, w - L0) * 15; }
+        if (i === 2) { chip(svg, L0, y + 19, [[`${Math.round(think[0] / think[2])}× faster`, 1], [' thinking than plain PEAR']], { t0: a * K + 0.15 }); y += 34; }
         y += 12; });
       const n = xAxis(svg, L0, w - 56, y, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds per decision round');
       setH(svg, y + 40 + (n - 1) * 14);
@@ -138,9 +154,7 @@
       const t = fx(el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s'), 'fxv', { t0: a * K });
       if (i === 2) {  // user 12-03: only the speed-up over plain PEAR, "14× faster" in bold; starts after the value text
         const tw = t.getComputedTextLength() || (f1(a).length + 2) * 8.5;
-        const g = fx(el('text', { x: x(a) + 8 + tw + 14, y: y + 17, class: 'lab', fill: '#15803d' }, svg), 'fxv', { t0: a * K + 0.15 });
-        el('tspan', { style: 'font-weight:800' }, g, `${Math.round(think[0] / think[2])}× faster`);
-        el('tspan', { 'font-weight': 500 }, g, ' thinking than plain Qwen3.8-27B (PEAR)'); }
+        chip(svg, x(a) + 8 + tw + 14, y + 13, [[`${Math.round(think[0] / think[2])}× faster`, 1], [' thinking than plain Qwen3.8-27B (PEAR)']], { t0: a * K + 0.15 }); }
     });
     keyTR(svg, host, w, 15, [['Qwen3.8-27B (PEAR) thinking', C.pear, 'box'], ['FlashRobo-27B thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
   };
@@ -343,7 +357,8 @@
       const rc = fx(el('rect', { x: left, y, width: x(v) - left, height: 18, rx: 4, fill: col(r) }, svg), 'bx', { t0: i * 0.05 });
       const vt = el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${int(r.lo)}–${int(r.hi)}`);
       if (r.k === 'ours') { const sp = r.sp;  // user 12-03: the gain, green bold (1.7x = mean of the four per-benchmark ratios, as in the text)
-        el('text', ph ? { x: w, y: y - 7, 'text-anchor': 'end', class: 'val', fill: '#15803d', 'font-weight': 800 } : { x: x(v) + 14 + (vt.getComputedTextLength() || 60), y: y + 13, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, `${r.spText || f1(sp) + '×'} faster`); }
+        const parts = [[r.spText || f1(sp) + '×', 1], [' faster']];  // user 12-04: as a chip
+        if (ph) chip(svg, w, y - 13, parts, { anchor: 'end', t0: 0.5 }); else chip(svg, x(v) + 14 + (vt.getComputedTextLength() || 60), y + 9, parts, { t0: 0.5 }); }
       svg.tipOn(rc, `${r.label}: ${int(r.lo)}–${int(r.hi)} tok/s, prompts up to 16k, prefill excluded`); });
     const nl = wrap(el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, prompts up to 16k, prefill excluded'), w - left, 14);
     if (ph) setH(svg, 26 + rows.length * 48 + 20 + (nl - 1) * 14);

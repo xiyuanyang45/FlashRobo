@@ -226,3 +226,8 @@
 :root .links .lk::after, :root .codebtn::after { content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%);
   background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .45) 50%, transparent 70%); }
 :root .links .lk:hover::after, :root .codebtn:hover::after { transform: translateX(120%); transition: transform .7s var(--ease); }
+
+/* a figure's one-line takeaway, under its title (user 12-04: Fig. 9 needed a short insight) */
+:root .card .insight { margin: 2px 0 14px; padding: 10px 14px; border-radius: 12px; font-size: 15px !important; line-height: 1.55 !important; color: #3a3d42;
+  background: linear-gradient(90deg, rgba(255, 90, 31, .08), rgba(255, 176, 32, .04)); border-left: 3px solid #ff5a1f; }
+:root .card .insight b { color: #15171a; }
