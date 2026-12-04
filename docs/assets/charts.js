@@ -79,12 +79,10 @@
         svg.tipOn(rc, `<b>${row.m}</b> · ${names[j]}: ${f2(p)} s`); a += p;
       });
       const t = el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s');
-      if (i === 2) {  // the speed-ups; wrapped onto two lines when one does not fit (narrow screens)
-        const s1 = `${Math.round(think[0] / think[2])}× less than PEAR;`, s2 = `${f1(think[1] / think[2])}× less than PEAR, accelerated`;
-        const g = el('text', { x: x(a) + 58, y: y + 17, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, s1 + ' ' + s2);
-        if (x(a) + 58 + (g.getComputedTextLength() || 0) > w - 6) { g.remove();
-          el('text', { x: x(a) + 58, y: y + 9, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, s1);
-          el('text', { x: x(a) + 58, y: y + 26, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, s2); } }
+      if (i === 2) {  // user 12-03: only the speed-up over plain PEAR, "14× faster" in bold
+        const g = el('text', { x: x(a) + 22, y: y + 17, class: 'lab', fill: '#15803d' }, svg);
+        el('tspan', { 'font-weight': 800 }, g, `${Math.round(think[0] / think[2])}× faster`);
+        el('tspan', { 'font-weight': 500 }, g, ' than plain Qwen3.8-27B (PEAR)'); }
     });
     keyTR(svg, host, w, 15, [['Qwen3.8-27B (PEAR) thinking', C.pear, 'box'], ['FlashRobo-27B thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
   };
@@ -284,7 +282,7 @@
     xAxis(svg, left, w - right, 192, [0, 2, 4, 6, 8].map(v => ({ v, p: v / max })), v => v + ' ms', 'milliseconds per decoding step, draft + verify (lower is better)');
     const mk = L.mk_ms, ov = L.sg_ms - L.mk_ms, tot = L.sg_ms;
     const rows = [{ m: 'SGLang (with DFlash)', sub: `~${L.sg_kernels.toLocaleString()} kernels; ${Math.round(L.short10)}% < 10 µs`, y: 28, parts: [[mk, C.pear, 'computation'], [ov, '#c9ccd0', 'kernel launch + sync overhead']] },
-                  { m: 'FlashRobo megakernel', sub: '1 kernel per step', y: 128, parts: [[mk, C.ours, 'one persistent kernel']] }];
+                  { m: 'MegaKernel-TP2 (ours)', sub: '1 kernel per step', y: 128, parts: [[mk, C.ours, 'one persistent kernel']] }];
     rows.forEach(r => { const y = r.y; let a = 0;
       el('text', { x: left - 10, y: y + 13, 'text-anchor': 'end', class: 'lab' }, svg, r.m);
       el('text', { x: left - 10, y: y + 30, 'text-anchor': 'end', class: 'ax' }, svg, r.sub);
