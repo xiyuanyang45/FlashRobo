@@ -218,9 +218,10 @@
       svg.tipOn(rc, `${r.label}: ${r.lo}–${r.hi} tok/s end to end`); });
     el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, end to end (higher is better)');
   };
+  const CTX_COL = { libero: '#2563eb', pro: '#d97706', lab: '#7c3aed', dojo: '#0d9488' };  // validated: CVD and contrast pass (dataviz validator)
   R['f-ctx'] = host => {
     // user 12-03: only the measured range (0-64k), measured points large, the fit thin and dashed
-    const XM = 64, K = c => c / 1024, w = W(host, 640), h = 268, left = 58, right = 110, top = 12, bottom = 222, svg = frame(host, w, h), X = scale(0, XM, left, w - right);
+    const XM = 64, K = c => c / 1024, w = W(host, 640), h = 268, left = 58, right = 124, top = 12, bottom = 222, svg = frame(host, w, h), X = scale(0, XM, left, w - right);
     const S = D.ctx.series.map(s => {
       const meas = s.meas.filter(([c]) => K(c) <= XM + 1e-9), fit = []; let prev = null;
       for (const [c, v] of s.fit) { if (K(c) <= XM) fit.push([K(c), v]); else { if (prev) fit.push([XM, prev[1] + (v - prev[1]) * (XM - K(prev[0])) / (K(c) - K(prev[0]))]); break; } prev = [c, v]; }
@@ -233,14 +234,15 @@
     el('text', { x: (left + w - right) / 2, y: bottom + 40, 'text-anchor': 'middle', class: 'ax' }, svg, 'context length (tokens)');
     const ym = (top + bottom) / 2; el('text', { x: 14, y: ym, transform: `rotate(-90 14 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, 'tokens / s, higher is better');
     S.forEach(s => {
-      const col = C[BN[s.b].scen];
+      const col = CTX_COL[s.b] || C[BN[s.b].scen];  // Lingjie 12-03: one colour per benchmark (the shared scenario colours made the lines unreadable)
       el('polyline', { points: s.fit.map(([c, v]) => `${X(c)},${Y(v)}`).join(' '), fill: 'none', stroke: col, 'stroke-width': 1.5, 'stroke-dasharray': '7 5', opacity: .9 }, svg);
       s._y = Y(s.fit[s.fit.length - 1][1]) + 4; s._col = col;
     });
     S.forEach(s => s.meas.forEach(([c, v]) => { const d = el('circle', { cx: X(K(c)), cy: Y(v), r: 4.6, fill: s._col, stroke: '#fff', 'stroke-width': 1.2 }, svg);
       svg.tipOn(d, `${BN[s.b].name} · ${(c / 1024).toFixed(0)}k context: ${v} tok/s (measured)`); }));
     const ends = S.slice().sort((a, b) => a._y - b._y); ends.forEach((s, i) => { if (i && s._y - ends[i - 1]._y < 15) s._y = ends[i - 1]._y + 15; });
-    ends.forEach(s => el('text', { x: X(XM) + 8, y: s._y, class: 'lab', fill: s._col }, svg, BN[s.b].name));
+    ends.forEach(s => { el('circle', { cx: X(XM) + 13, cy: s._y - 4, r: 5, fill: s._col }, svg);  // a dot of the series' colour as its legend mark
+      el('text', { x: X(XM) + 23, y: s._y, class: 'lab' }, svg, BN[s.b].name); });
     keyTR(svg, host, w, 21, [['measured', C.mut, 'dot'], ['fit', C.mut, 'dash']]);
   };
   R['f-water'] = host => {
