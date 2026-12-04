@@ -35,7 +35,7 @@ End to end, thinking time per LIBERO decision drops from 4.3 s (PEAR-27B as publ
 | Model | Description |
 |---|---|
 | [DCTR/FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B) | the post-trained policy (BF16) |
-| [DCTR/FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) | NVFP4 / FP8 quantized, for deployment |
+| [DCTR/FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) | NVFP4 checkpoint, for deployment |
 | [DCTR/FlashRobo-27B-DFlash2](https://huggingface.co/DCTR/FlashRobo-27B-DFlash2) | the drafter for multi-token prediction |
 
 ## Repository layout

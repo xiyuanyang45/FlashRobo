@@ -19,11 +19,14 @@
   // charts are laid out at their container's real width (fixed font sizes), never narrower than their design width
   // v2 page (12-03): window.CHART_ZOOM > 1 draws every chart in a narrower box that the browser scales up, so marks,
   // lines and labels come out that much bigger; 1 (the article) keeps today's sizes
-  const W = (host, min) => Math.max(min, Math.round((host.clientWidth || min) / (window.CHART_ZOOM || 1)));
+  // phones: lay the chart out at a desktop width and let it scroll inside its card, instead of squeezing labels together
+  const NARROW = () => window.innerWidth < 760;
+  const W = (host, min) => NARROW() ? Math.max(min, 760) : Math.max(min, Math.round((host.clientWidth || min) / (window.CHART_ZOOM || 1)));
 
   function frame(host, w, h) {
     host.innerHTML = '';
     const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, role: 'img' }, host);
+    if (NARROW()) { svg.style.width = w + 'px'; svg.style.maxWidth = 'none'; host.style.overflowX = 'auto'; }
     const tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
     svg.tipOn = (node, html) => {
       node.style.cursor = 'default';
@@ -60,8 +63,8 @@
 
   const R = {};
   R['f-round'] = host => {
-    // user 12-03: three bars so both speed-ups are visible: PEAR without acceleration (BF16, no draft model, no custom
-    // kernels: the speed that the measured factors 3.5x and 1.7x imply), PEAR's published deployment, FlashRobo
+    // user 12-03: three bars so both speed-ups are visible: PEAR without acceleration (plain autoregressive SGLang, no draft
+    // model, no custom kernels: the speed that the measured factors 3.5x and 1.7x imply), PEAR's published deployment, FlashRobo
     const r = D.round, rows = [
       { m: 'Qwen3.8-27B (PEAR)', parts: [r.pear_tok / r.raw_tps, r.exec], k: 'pear' },
       { m: 'Qwen3.8-27B (PEAR), accelerated', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
@@ -79,10 +82,11 @@
         svg.tipOn(rc, `<b>${row.m}</b> · ${names[j]}: ${f2(p)} s`); a += p;
       });
       const t = el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s');
-      if (i === 2) {  // user 12-03: only the speed-up over plain PEAR, "14× faster" in bold
-        const g = el('text', { x: x(a) + 22, y: y + 17, class: 'lab', fill: '#15803d' }, svg);
+      if (i === 2) {  // user 12-03: only the speed-up over plain PEAR, "14× faster" in bold; starts after the value text
+        const tw = t.getComputedTextLength() || (f1(a).length + 2) * 8.5;
+        const g = el('text', { x: x(a) + 8 + tw + 14, y: y + 17, class: 'lab', fill: '#15803d' }, svg);
         el('tspan', { style: 'font-weight:800' }, g, `${Math.round(think[0] / think[2])}× faster`);
-        el('tspan', { 'font-weight': 500 }, g, ' than plain Qwen3.8-27B (PEAR)'); }
+        el('tspan', { 'font-weight': 500 }, g, ' thinking than plain Qwen3.8-27B (PEAR)'); }
     });
     keyTR(svg, host, w, 15, [['Qwen3.8-27B (PEAR) thinking', C.pear, 'box'], ['FlashRobo-27B thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
   };
@@ -216,7 +220,7 @@
   };
   R['f-ctx'] = host => {
     // user 12-03: only the measured range (0-64k), measured points large, the fit thin and dashed
-    const XM = 64, K = c => c / 1024, w = W(host, 640), h = 262, left = 58, right = 110, top = 12, bottom = 222, svg = frame(host, w, h), X = scale(0, XM, left, w - right);
+    const XM = 64, K = c => c / 1024, w = W(host, 640), h = 268, left = 58, right = 110, top = 12, bottom = 222, svg = frame(host, w, h), X = scale(0, XM, left, w - right);
     const S = D.ctx.series.map(s => {
       const meas = s.meas.filter(([c]) => K(c) <= XM + 1e-9), fit = []; let prev = null;
       for (const [c, v] of s.fit) { if (K(c) <= XM) fit.push([K(c), v]); else { if (prev) fit.push([XM, prev[1] + (v - prev[1]) * (XM - K(prev[0])) / (K(c) - K(prev[0]))]); break; } prev = [c, v]; }
@@ -225,8 +229,8 @@
     const all = S.flatMap(s => s.meas.map(m => m[1]).concat(s.fit.map(f => f[1])));
     const lo = Math.floor(Math.min(...all) / 200) * 200, hi = Math.ceil(Math.max(...all) / 200) * 200, Y = scale(lo, hi, bottom, top + 8);
     for (let v = lo; v <= hi; v += 200) { el('line', { x1: left, x2: w - right, y1: Y(v), y2: Y(v), stroke: C.rule }, svg); el('text', { x: left - 6, y: Y(v) + 4, 'text-anchor': 'end', class: 'ax' }, svg, v); }
-    [0, 16, 32, 48, 64].forEach(v => el('text', { x: X(v), y: bottom + 16, 'text-anchor': 'middle', class: 'ax' }, svg, v + 'k'));
-    el('text', { x: (left + w - right) / 2, y: bottom + 34, 'text-anchor': 'middle', class: 'ax' }, svg, 'context length (tokens)');
+    [0, 16, 32, 48, 64].forEach(v => el('text', { x: X(v), y: bottom + 21, 'text-anchor': 'middle', class: 'ax' }, svg, v + 'k'));
+    el('text', { x: (left + w - right) / 2, y: bottom + 40, 'text-anchor': 'middle', class: 'ax' }, svg, 'context length (tokens)');
     const ym = (top + bottom) / 2; el('text', { x: 14, y: ym, transform: `rotate(-90 14 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, 'tokens / s, higher is better');
     S.forEach(s => {
       const col = C[BN[s.b].scen];
