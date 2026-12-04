@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="21.5 117.5 64 64" width="64" height="64">
+  <title>FlashRobo</title>
+  <defs>
+    <mask id="g" maskUnits="userSpaceOnUse" x="0" y="0" width="300" height="300">
+      <rect width="300" height="300" fill="#fff"/>
+      <path d="M75.30,124.10 L53.90,152.00 L58.80,155.70 L51.60,175.60 L73.00,148.10 L68.50,144.50 Z" fill="#000" stroke="#000" stroke-width="3.2" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <rect x="21.5" y="117.5" width="64" height="64" rx="14" fill="#15171a"/>
+  <g fill="#fff">
+    <path d="M32 166.5V132.5H55.28V138.66H39.07V147.29H52.99V153.45H39.07V166.5Z"/>
+    <path mask="url(#g)" d="M59.6 166.5V131.95H66.45V166.5Z"/>
+  </g>
+  <path fill="#AFFB05" stroke="#AFFB05" stroke-width="0.6" stroke-linejoin="round" d="M75.30,124.10 L53.90,152.00 L58.80,155.70 L51.60,175.60 L73.00,148.10 L68.50,144.50 Z"/>
+</svg>
