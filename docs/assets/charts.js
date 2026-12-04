@@ -289,7 +289,12 @@
       el('text', { x: left - 10, y: y + 13, 'text-anchor': 'end', class: 'lab' }, svg, r.m);
       el('text', { x: left - 10, y: y + 30, 'text-anchor': 'end', class: 'ax' }, svg, r.sub);
       r.parts.forEach(([v, c, nm], j) => { const rc = el('rect', { x: x(a) + (j ? 2 : 0), y, width: x(a + v) - x(a) - (j ? 2 : 0), height: 30, rx: 4, fill: c }, svg);
-        el('text', { x: (x(a) + x(a + v)) / 2, y: y + 20, 'text-anchor': 'middle', class: 'val', fill: j ? C.ink : '#fff', 'font-size': 12.5 }, svg, `${nm} · ${f1(v)} ms`);
+        // the label fits inside its segment: full name, else the short one ("overhead"), else a smaller font (user 12-03)
+        const segW = x(a + v) - x(a) - 12, short = { 'kernel launch + sync overhead': 'launch + sync overhead' }[nm] || nm;
+        const t = el('text', { x: (x(a) + x(a + v)) / 2, y: y + 20, 'text-anchor': 'middle', class: 'val', fill: j ? C.ink : '#fff', 'font-size': 12.5 }, svg, `${nm} · ${f1(v)} ms`);
+        if ((t.getComputedTextLength() || 0) > segW) { t.textContent = `${short} · ${f1(v)} ms`;
+          if ((t.getComputedTextLength() || 0) > segW) t.textContent = `overhead · ${f1(v)} ms`;
+          const n = t.getComputedTextLength() || 0; if (n > segW) t.setAttribute('font-size', (12.5 * segW / n).toFixed(1)); }
         svg.tipOn(rc, `<b>${r.m}</b>: ${nm}, ${f1(v)} ms`); a += v; });
     });
     // the brace under the SGLang bar: both segments are one step's time, summed
