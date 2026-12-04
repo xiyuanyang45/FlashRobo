@@ -46,14 +46,9 @@
 .fx-sheen { position: absolute; inset: 0; pointer-events: none; -webkit-mask-size: 100% 100%; mask-size: 100% 100%;
   -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   background: linear-gradient(105deg, transparent 38%, rgba(255, 150, 40, .0) 42%, rgba(255, 120, 30, .95) 50%, rgba(255, 210, 90, .9) 53%, transparent 62%) no-repeat;
-  background-size: 260% 100%; background-position: 160% 0; animation: fxSheen 3.2s var(--ease) .8s infinite; }
-/* user 12-04: a lightning-like strobe: two quick flashes of the letters, then the sweep, every 3.2 s (flashes 0.27 s apart:
-   at most 3 per second, the WCAG flash limit) */
-.fx-flash { position: absolute; inset: 0; pointer-events: none; -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
-  background: linear-gradient(100deg, #ff5a1f, #ff9a1f 55%, #ffc23d); opacity: 0; animation: fxStrobe 3.2s linear .8s infinite; }
-@keyframes fxStrobe { 0% { opacity: 0; } 2% { opacity: .9; } 5% { opacity: 0; } 10.5% { opacity: .7; } 13.5%, 100% { opacity: 0; } }
-.fx-logo:hover .fx-sheen, .fx-logo:hover .fx-flash { animation-duration: 1.6s; animation-delay: 0s; }
-@keyframes fxSheen { 0%, 16% { background-position: 160% 0; } 55%, 100% { background-position: -60% 0; } }  /* the sweep right after the two flashes */
+  background-size: 260% 100%; background-position: 160% 0; animation: fxSheen 6s var(--ease) 1s infinite; }
+.fx-logo:hover .fx-sheen { animation-duration: 2s; animation-delay: 0s; }
+@keyframes fxSheen { 0% { background-position: 160% 0; } 30%, 100% { background-position: -60% 0; } }  /* one sweep every 6 s */
 :root .tagline em { background: linear-gradient(90deg, #f2421a, #ff7a1a 25%, #ffb020 50%, #ff7a1a 75%, #f2421a); background-size: 200% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: fxFlow 7s linear infinite; }
 @keyframes fxFlow { to { background-position: -200% 0; } }
@@ -64,7 +59,7 @@
 
 /* the four link buttons */
 :root .links .lk { position: relative; overflow: hidden; background: linear-gradient(180deg, #2a2d33, #15171a); box-shadow: 0 1px 0 rgba(255, 255, 255, .08) inset, 0 8px 18px -10px rgba(21, 23, 26, .7);
-  transition: transform .25s var(--ease), box-shadow .25s var(--ease), color .25s; isolation: isolate; }
+  transition: transform .25s var(--ease), box-shadow .25s var(--ease), color .25s, opacity .3s, filter .3s; isolation: isolate; }
 :root .links .lk::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--grad); opacity: 0; transition: opacity .3s; }
 :root .links .lk:hover { background: linear-gradient(180deg, #2a2d33, #15171a); color: #15171a; transform: translateY(-2px); box-shadow: var(--sh-org); }
 :root .links .lk:hover::before { opacity: 1; }
@@ -155,7 +150,7 @@
 
 /* ---------- reveal on scroll (theme.js adds .fx-r, then .in once the element is in view) ---------- */
 .fx-js .fx-r { opacity: 0; translate: 0 22px;
-  transition: opacity .8s var(--ease) var(--d, 0s), translate .8s var(--ease) var(--d, 0s), transform .3s var(--ease), box-shadow .3s var(--ease), border-color .3s, background-color .3s, color .3s; }
+  transition: opacity .55s var(--ease) var(--d, 0s), translate .55s var(--ease) var(--d, 0s), transform .3s var(--ease), box-shadow .3s var(--ease), border-color .3s, background-color .3s, color .3s, filter .3s; }
 .fx-js .fx-r.in { opacity: 1; translate: none; }
 /* the hero comes in on load */
 .fx-js h1.brand, .fx-js .tagline, .fx-js .byline, .fx-js .links { animation: fxUp .9s var(--ease) both; }
@@ -173,14 +168,14 @@
 /* ---------- charts: growth, plotting and hover focus (marks tagged in charts.js) ---------- */
 :root .tip { background: rgba(21, 23, 26, .92); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, .08);
   border-radius: 12px; box-shadow: 0 14px 30px -12px rgba(21, 23, 26, .55); padding: 9px 12px; }
-.fx-js .chart .bx { transform-box: fill-box; transform-origin: 0 50%; animation: fxGrowX var(--dur, .9s) var(--ease) var(--t0, 0s) backwards paused; }
-.fx-js .chart .by { transform-box: fill-box; transform-origin: 50% 100%; animation: fxGrowY var(--dur, .9s) var(--ease) var(--t0, 0s) backwards paused; }
+.fx-js .chart .bx { transform-box: fill-box; transform-origin: 0 50%; animation: fxGrowX var(--dur, .6s) var(--ease) var(--t0, 0s) backwards paused; }
+.fx-js .chart .by { transform-box: fill-box; transform-origin: 50% 100%; animation: fxGrowY var(--dur, .6s) var(--ease) var(--t0, 0s) backwards paused; }
 .fx-js .chart .race { animation-timing-function: linear; }
-.fx-js .chart .fxslide { animation: fxSlide 1s var(--ease) var(--t0, 0s) backwards paused; }
+.fx-js .chart .fxslide { animation: fxSlide .6s var(--ease) var(--t0, 0s) backwards paused; }
 .fx-js .chart .fxpop { transform-box: fill-box; transform-origin: center; animation: fxPop .5s cubic-bezier(.3, 1.6, .5, 1) var(--t0, 0s) backwards paused; }
-.fx-js .chart .fxdraw { stroke-dasharray: calc(var(--len) + 6px) 100000px; animation: fxDraw .9s var(--ease) var(--t0, 0s) backwards paused; }
-.fx-js .chart :is(.fxv, .fxfade) { animation: fxFade var(--dur, .45s) ease var(--t0, .9s) backwards paused; }
-.fx-js .chart text.val:not(.fxv) { animation: fxFade .45s ease var(--t0, .95s) backwards paused; }
+.fx-js .chart .fxdraw { stroke-dasharray: calc(var(--len) + 6px) 100000px; animation: fxDraw .6s var(--ease) var(--t0, 0s) backwards paused; }
+.fx-js .chart :is(.fxv, .fxfade) { animation: fxFade var(--dur, .35s) ease var(--t0, .5s) backwards paused; }
+.fx-js .chart text.val:not(.fxv) { animation: fxFade .35s ease var(--t0, .5s) backwards paused; }
 :root.fx-js .chart.in :is(.bx, .by, .fxslide, .fxpop, .fxdraw, .fxv, .fxfade, text.val) { animation-play-state: running; }  /* outranks every paused rule above */
 @keyframes fxGrowX { from { transform: scaleX(0); } }
 @keyframes fxGrowY { from { transform: scaleY(0); } }
@@ -188,9 +183,9 @@
 @keyframes fxPop { from { transform: scale(0); opacity: 0; } }
 @keyframes fxDraw { from { stroke-dashoffset: calc(var(--len) + 6px); } }
 @keyframes fxFade { from { opacity: 0; } }
-:root .chart :is(.bx, .by) { transition: opacity .2s, filter .2s; }
-:root .chart svg:has(:is(.bx, .by):hover) :is(.bx, .by):not(:hover):not(.fxg) { opacity: .42; }
-:root .chart :is(.bx, .by):hover { filter: brightness(1.07) saturate(1.1); }
+:root .chart svg .mk { transition: opacity .18s ease, filter .18s; }
+:root .chart svg.hov .mk:not(.hot) { opacity: .3; }
+:root .chart svg .mk.hot { filter: brightness(1.06) saturate(1.1); }
 :root .chart circle { transform-box: fill-box; transform-origin: center; transition: scale .2s var(--ease); }
 :root .chart circle:hover { scale: 1.35; }
 
@@ -201,13 +196,13 @@
 }
 @media (hover: none) { .fx-spot::before, .fx-spot::after { display: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .fx-aura i, .fx-sheen, .fx-flash, :root .tagline em, .fx-js .pipe > i.in, .fx-js .pnode.pout.in { animation: none !important; }
+  .fx-aura i, .fx-sheen, :root .tagline em, .fx-js .pipe > i.in, .fx-js .pnode.pout.in { animation: none !important; }
   .fx-js h1.brand, .fx-js .tagline, .fx-js .byline, .fx-js .links { animation: none; }
   .fx-js .fx-r { opacity: 1; translate: none; transition: none; }
   .fx-js .chart * { animation: none !important; }
   .fx-js section.sec > h2.fx-r:not(.in)::after { transform: none; }
 }
-@media print { .fx-aura, .fx-progress, .fx-top, .fx-sheen, .fx-flash { display: none !important; } .fx-js .fx-r { opacity: 1; translate: none; } }
+@media print { .fx-aura, .fx-progress, .fx-top, .fx-sheen { display: none !important; } .fx-js .fx-r { opacity: 1; translate: none; } }
 
 /* ---------- which way is better: a badge in every figure's title row (user 12-04: higher-is-better and lower-is-better
    figures were easy to mix up); green up = higher is better, blue down = lower is better ---------- */
@@ -220,3 +215,14 @@
 /* chart text a step darker for readability */
 :root .chart .ax { fill: #585d64; }
 :root .chart .lab { fill: #15171a; }
+
+/* ---------- from the /v2/ preview (fx.css): the card under the cursor stays, its neighbours step back; pill buttons get
+   a light sweep on hover ---------- */
+@media (hover: hover) and (pointer: fine) {
+  :root .tiles:has(> div:hover) > div:not(:hover), :root .four:has(> div:hover) > div:not(:hover), :root .cards3:has(> a:hover) > a:not(:hover),
+  :root .pipe:has(> .pnode:hover) > .pnode:not(:hover), :root .links:has(> .lk:hover) > .lk:not(:hover) { opacity: .5; filter: saturate(.5); }
+}
+:root .codebtn { position: relative; overflow: hidden; }
+:root .links .lk::after, :root .codebtn::after { content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%);
+  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .45) 50%, transparent 70%); }
+:root .links .lk:hover::after, :root .codebtn:hover::after { transform: translateX(120%); transition: transform .7s var(--ease); }

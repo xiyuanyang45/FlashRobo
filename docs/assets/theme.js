@@ -22,8 +22,7 @@
       logo.parentNode.insertBefore(w, logo); w.appendChild(logo);
       const s = document.createElement('span'); s.className = 'fx-sheen'; s.setAttribute('aria-hidden', 'true');
       const url = 'url("' + (logo.currentSrc || logo.src) + '")'; s.style.webkitMaskImage = url; s.style.maskImage = url;
-      const f = document.createElement('span'); f.className = 'fx-flash'; f.setAttribute('aria-hidden', 'true'); f.style.webkitMaskImage = url; f.style.maskImage = url;
-      w.appendChild(f); w.appendChild(s);
+      w.appendChild(s);
     }
 
     // reveal on scroll; siblings come in one after another
@@ -46,7 +45,7 @@
     // charts animate when they come into view (charts.js tags the marks)
     const charts = $$('.chart');
     if (!('IntersectionObserver' in window) || reduce) charts.forEach(c => c.classList.add('in'));
-    else { const co = new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { x.target.classList.add('in'); co.unobserve(x.target); } }), { threshold: 0.28 });
+    else { const co = new IntersectionObserver(es => es.forEach(x => { if (x.isIntersecting) { x.target.classList.add('in'); co.unobserve(x.target); } }), { threshold: 0.15 });
       charts.forEach(c => co.observe(c)); }
 
     // cursor spotlight
