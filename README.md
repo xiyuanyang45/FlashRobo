@@ -15,9 +15,9 @@
 📊 [**Full results**](https://xiyuanyang45.github.io/FlashRobo/#post) &nbsp;|&nbsp;
 📝 [**Citation**](#-citation)
 
-Xiyuan Yang<sup>1†</sup>, Lingjie Chen<sup>1†</sup>, Pinxin Liu<sup>2†</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>4</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>5</sup>, Jing Lyu<sup>6</sup>, Jianshu Zhang<sup>7</sup>, Bingxuan Li<sup>1</sup>, Rui Pan<sup>1</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>6*</sup>
+Xiyuan Yang<sup>1†</sup>, Lingjie Chen<sup>1†</sup>, Pinxin Liu<sup>2†</sup>, Shentao Yang<sup>3</sup>, Tianxin Wei<sup>4</sup>, Xuying Ning<sup>1</sup>, Yuejia Li<sup>5</sup>, Jing Lyu<sup>6</sup>, Jianshu Zhang<sup>7</sup>, Bingxuan Li<sup>1</sup>, Rui Pan<sup>1</sup>, Chenyue Li<sup>8</sup>, Hanghang Tong<sup>1*</sup>, Jingrui He<sup>1*</sup>, Zhenyu Liao<sup>6*</sup>
 
-<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>University of Rochester &nbsp; <sup>3</sup>The University of Texas at Austin &nbsp; <sup>4</sup>Meta &nbsp; <sup>5</sup>UC Berkeley &nbsp; <sup>6</sup>Independent Researcher &nbsp; <sup>7</sup>Northwestern University
+<sup>1</sup>University of Illinois Urbana-Champaign &nbsp; <sup>2</sup>University of Rochester &nbsp; <sup>3</sup>The University of Texas at Austin &nbsp; <sup>4</sup>Meta &nbsp; <sup>5</sup>UC Berkeley &nbsp; <sup>6</sup>Independent Researcher &nbsp; <sup>7</sup>Northwestern University &nbsp; <sup>8</sup>Stanford University
 
 <sup>†</sup>Equal contribution &nbsp; <sup>*</sup>Corresponding authors
 
@@ -188,7 +188,7 @@ Hugging Face follow the license of their base model.
 @misc{yang2026flashrobo,
   title        = {FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning},
   author       = {Yang, Xiyuan and Chen, Lingjie and Liu, Pinxin and Yang, Shentao and Wei, Tianxin and
-                  Ning, Xuying and Li, Yuejia and Lyu, Jing and Zhang, Jianshu and Li, Bingxuan and Pan, Rui and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
+                  Ning, Xuying and Li, Yuejia and Lyu, Jing and Zhang, Jianshu and Li, Bingxuan and Pan, Rui and Li, Chenyue and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
   year         = {2026},
   howpublished = {\url{https://xiyuanyang45.github.io/FlashRobo/}},
   note         = {Code: https://github.com/xiyuanyang45/FlashRobo}
