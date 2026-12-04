@@ -40,7 +40,7 @@
   const niceTicks = (hi, n) => { const step = [1, 2, 2.5, 5, 10, 20, 25, 50, 100].find(s => hi / s <= n) || 100; const out = []; for (let v = 0; v <= hi + 1e-9; v += step) out.push(v); return out; };
 
   // horizontal bars: rows [{m, v, k, src}], value axis 0..max
-  function hbars(host, rows, { max, min = 0, ticks = null, unit = '%', fmt = f1, label = 'success rate (%, higher is better)', left = 190, gain = false }) {
+  function hbars(host, rows, { max, min = 0, ticks = null, unit = '%', fmt = f1, label = 'average success rate (%, higher is better)', left = 190, gain = false }) {
     const w = W(host, 520), rh = 34, top = 14, right = gain ? 340 : 70, h = top + rows.length * rh + 44;
     const svg = frame(host, w, h), x = scale(min, max, left, w - right);
     xAxis(svg, left, w - right, top + rows.length * rh, (ticks || niceTicks(max, 5)).map(v => ({ v, p: (v - min) / (max - min) })), v => v, label);
@@ -117,7 +117,7 @@
     const lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = lo + Math.ceil((Math.max(...vals) - lo) / step) * step;
     const x = scale(lo, hi, left, w - right), svg = frame(host, w, h), ticks = [];
     for (let v = lo; v <= hi + 1e-9; v += step) ticks.push({ v, p: (v - lo) / (hi - lo) });
-    xAxis(svg, left, w - right, top + ids.length * rh, ticks, v => v + 'k', 'generated tokens per episode (lower is better)');
+    xAxis(svg, left, w - right, top + ids.length * rh, ticks, v => v + 'k', 'average generated tokens per episode (lower is better)');
     keyTR(svg, host, w, 21, [[OURS, C.ours, 'dot'], [PEARN, C.pear, 'dot']]);
     ids.forEach((id, i) => {
       const b = BN[id], y = top + i * rh + 20, [tp, to] = T[id];
@@ -140,7 +140,7 @@
     // bar below the axis start is drawn as a short stub with its value, and a zigzag on the axis marks the cut
     const ids = ['libero', 'dojo', 'pro', 'lab'], V = D.vla || [], w = W(host, 640), top = 48, bottom = 262, h = bottom + 50, svg = frame(host, w, h);
     keyTR(svg, host, w, 21, [[OURS, C.ours, 'box'], [PEARN, C.pear, 'box']].concat(V.map(v => [v.name, v.col, 'box'])));
-    const ym = (top + bottom) / 2; el('text', { x: 13, y: ym, transform: `rotate(-90 13 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, 'success (%), higher is better');
+    const ym = (top + bottom) / 2; el('text', { x: 13, y: ym, transform: `rotate(-90 13 ${ym})`, 'text-anchor': 'middle', class: 'ax' }, svg, 'avg. success (%), higher is better');
     const L = 30, gap = 16, x00 = 22, pw = (w - x00 - 6 - gap * (ids.length - 1)) / ids.length;
     ids.forEach((id, i) => {
       const b = BN[id], x0 = x00 + i * (pw + gap), [sp, so] = D.succ[budget][id], d = so - sp;
@@ -266,11 +266,11 @@
     });
   };
   // user 12-03: each axis fitted to its bars (not 0-100), so the gaps read at a glance; the axis title says where it starts
-  R['f-bl'] = host => hbars(host, D.base_libero, { min: 60, max: 100, ticks: [60, 70, 80, 90, 100], label: 'success rate (%), axis starts at 60 (higher is better)' });
+  R['f-bl'] = host => hbars(host, D.base_libero, { min: 60, max: 100, ticks: [60, 70, 80, 90, 100], label: 'average success rate (%), axis starts at 60 (higher is better)' });
   R['f-ba'] = host => hbars(host, D.base_align, { max: 100 });
-  R['f-bp'] = host => hbars(host, D.base_pro, { min: 45, max: 66, ticks: [45, 50, 55, 60, 65], label: 'success rate (%), axis starts at 45 (higher is better)', gain: true });
+  R['f-bp'] = host => hbars(host, D.base_pro, { min: 45, max: 66, ticks: [45, 50, 55, 60, 65], label: 'average success rate (%), axis starts at 45 (higher is better)', gain: true });
   R['f-bpt'] = host => hbars(host, D.pro_task, { max: 100, fmt: v => v < 1 ? v.toFixed(2) : f1(v) });
-  R['f-bl2'] = host => hbars(host, D.base_lab, { min: 20, max: 35, ticks: [20, 25, 30, 35], label: 'success rate (%), axis starts at 20 (higher is better)', gain: true });
+  R['f-bl2'] = host => hbars(host, D.base_lab, { min: 20, max: 35, ticks: [20, 25, 30, 35], label: 'average success rate (%), axis starts at 20 (higher is better)', gain: true });
   // Figure 7: time per decoding step, SGLang + DFlash (many small kernels) vs the megakernel (one launch)
   R['f-launch'] = host => {
     // co-authors 12-03: label "SGLang (with DFlash)" (a "+" read like 4.6 + 3.6), and a brace under its bar with the total
