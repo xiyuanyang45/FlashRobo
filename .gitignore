@@ -1,3 +1,19 @@
-.DS_Store
+# third-party checkouts made by the install / checkout scripts
+1_post_training/3rdparty/pear/
+2_multi_token_prediction/third_party/
+3_deployment/megakernel_tp2/pear/
+# outputs
+outputs/
+runs/
+results/
+*.log
+# weights and tensors
+*.safetensors
+*.pt
+*.bin
+*.gguf
+# python
 __pycache__/
 *.pyc
+.venv/
+.DS_Store

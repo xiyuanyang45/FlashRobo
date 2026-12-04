@@ -1,0 +1,3 @@
+# the PEAR checkout 3rdparty/checkout_pear.sh builds
+3rdparty/pear/
+3rdparty/pear.partial.*/

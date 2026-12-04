@@ -1,0 +1,745 @@
+FlashRobo: tensor-parallel-2 extension of PEAR's open-source decode megakernel, part 1 of 5.
+Base: https://github.com/mit-han-lab/pear at commit b8dbee6 (Apache License 2.0). These patches modify PEAR's files
+and add new ones; they are distributed under the same license (see ../LICENSE and ../NOTICE).
+Topic: CUDA sources. Per-rank shapes as compile-time constants (common/csrc/tp.cuh, -DPEAR_TP=2 build),
+TP2 GDN / attention item splits, the FIN-boundary partial-sum exchange over NVLink (megakernel.cu tp2_exchange,
+relaxed sys-scope tagged u64 stores / polls), header field step_seq. TP1 builds keep their constants.
+Apply in order with ../checkout_pear.sh (git apply; text above the first "diff --git" line is ignored).
+
+diff --git a/pear/models/qwen3_5/deploy/blackwell/common/csrc/gdn.cuh b/pear/models/qwen3_5/deploy/blackwell/common/csrc/gdn.cuh
+index 5c5c6e3..80bfa4e 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/common/csrc/gdn.cuh
++++ b/pear/models/qwen3_5/deploy/blackwell/common/csrc/gdn.cuh
+@@ -1,13 +1,17 @@
+-// The Gated DeltaNet shapes (an item: a value head's third of its 128 state rows) and GdnDesc, the descriptor through
+-// which in_proj_qkv's prologue reads in_proj_ba's rows (ba_w, at the offset of gdn_t.cuh's GdnTDesc::ba)
++// The Gated DeltaNet shapes of the build's shard (tp.cuh; an item: a value head's third of its 128 state rows, TP2 a
++// sixth) and GdnDesc, the descriptor through which in_proj_qkv's prologue reads in_proj_ba's rows (ba_w, at the offset
++// of gdn_t.cuh's GdnTDesc::ba)
+ #pragma once
+ // (after the checkpoint format's csrc/common.cuh, which every includer includes first)
++#include "tp.cuh"
+ 
+ namespace mk {
+ 
+-constexpr int GDN_H = 16, GDN_HV = 48, GDN_K = 128, GDN_V = 128;
+-constexpr int GDN_CONV_DIM = 2 * GDN_H * GDN_K + GDN_HV * GDN_V;  // 10240: q, k, v channels
+-constexpr int GDN_ITEMS = GDN_HV * 3;                              // (value head, third of its rows)
++constexpr int GDN_H = PEAR_GDN_H, GDN_HV = PEAR_GDN_HV, GDN_K = 128, GDN_V = 128;
++constexpr int GDN_CONV_DIM = 2 * GDN_H * GDN_K + GDN_HV * GDN_V;  // 10240 (TP2: 5120): q, k, v channels
++constexpr int GDN_HEAD_ITEMS = PEAR_GDN_HEAD_ITEMS;                 // the core's items per value head (gdn_t.cuh)
++constexpr int GDN_ITEMS = GDN_HV * GDN_HEAD_ITEMS;                  // (value head, its item's run of rows)
++static_assert(PEAR_TP != 1 || (GDN_CONV_DIM == 10240 && GDN_ITEMS == 144), "TP1: the whole model's shapes");
+ 
+ struct GdnDesc {  // an OpDesc's 256 bytes for OP_GDN / OP_GDN_QK
+   uint64_t conv_w;      // bf16 [conv_dim][4]
+diff --git a/pear/models/qwen3_5/deploy/blackwell/common/csrc/step.cuh b/pear/models/qwen3_5/deploy/blackwell/common/csrc/step.cuh
+index b4538a2..aee8251 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/common/csrc/step.cuh
++++ b/pear/models/qwen3_5/deploy/blackwell/common/csrc/step.cuh
+@@ -25,6 +25,9 @@ enum StepRecWord : int {
+   SR_MPOS = 5,       // [5, 6, 7] M-RoPE positions of the (t, h, w) sections
+   SR_SEQ_LEN = 8,    // tokens attended to, the new one included
+   SR_NMB = 9,        // attention block-table entries (manager blocks)
++  SR_STEP_SEQ = 9,   // (TP2, PEAR_TP == 2) the launch's sequence number: the tag of the FIN ops' exchanged words
++                     // (megakernel.cu tp2_exchange), uint32, never 0, the same on both ranks, strictly increasing per
++                     // launch; SR_NMB's word, which no kernel of this tree reads (TP1: 0, unread)
+   SR_RNG = 10,       // [10, 11] uint64: the sampler's counter for this step
+   SR_SEED = 12,      // [12, 13] uint64
+   SR_NZERO = 14,     // newly allocated blocks to zero in the attention layers' caches (vLLM's KVBlockZeroer)
+@@ -70,6 +73,10 @@ __device__ __forceinline__ int32_t rec_i32(const int32_t* rec, int w) {
+ __device__ __forceinline__ uint64_t rec_u64(int w) {
+   return *reinterpret_cast<const volatile uint64_t*>(rec_sh + w);
+ }
++// (TP2) the launch's sequence number (SR_STEP_SEQ)
++__device__ __forceinline__ uint32_t rec_step_seq() {
++  return *reinterpret_cast<const volatile uint32_t*>(rec_sh + SR_STEP_SEQ);
++}
+ // the step's first position: the device's (POS_ON_DEVICE) or the host's
+ __device__ __forceinline__ int32_t rec_pos(const int32_t* rec) {
+   if (rec_i32(rec, SR_FLAGS) & REC_FLAG_POS_ON_DEVICE)
+diff --git a/pear/models/qwen3_5/deploy/blackwell/common/csrc/tp.cuh b/pear/models/qwen3_5/deploy/blackwell/common/csrc/tp.cuh
+new file mode 100644
+index 0000000..092f248
+--- /dev/null
++++ b/pear/models/qwen3_5/deploy/blackwell/common/csrc/tp.cuh
+@@ -0,0 +1,41 @@
++// The tensor-parallel shard a build of the megakernel computes: PEAR_TP ranks of vLLM's tensor parallelism, 1 (the
++// whole model, the default) or 2 (one rank's shard of vLLM's TP2: half of the attention's query and KV heads, of the
++// Gated DeltaNet's key and value heads and their conv channels, of the MLP's intermediate dim; the hidden size, the
++// vocabulary and the residual stream whole on every rank). The per-rank shapes the headers derive their layouts from,
++// each a -D flag: nvfp4/extension.py passes the TP2 build's from nvfp4/tp_shapes.py TpShapes, the shapes the schedule
++// lowers the model with (the static_asserts below hold them to PEAR_TP); the defaults are the whole model's.
++#pragma once
++
++#ifndef PEAR_TP
++#define PEAR_TP 1
++#endif
++// the attention's query heads and KV heads (of 256 dims) per rank (attention.cuh ATT_HQ, ATT_HKV)
++#ifndef PEAR_ATT_HQ
++#define PEAR_ATT_HQ (24 / PEAR_TP)
++#endif
++#ifndef PEAR_ATT_HKV
++#define PEAR_ATT_HKV (4 / PEAR_TP)
++#endif
++// the splits per KV head at most (attention.cuh ATT_MAX_SPLITS): TP2's 2 KV heads take nsm / 2 splits up to 64, the
++// combine's limit (its m, l in two registers per lane), its partial blocks then reaching below the staging buffer
++#ifndef PEAR_ATT_MAX_SPLITS
++#define PEAR_ATT_MAX_SPLITS (PEAR_TP == 1 ? 40 : 64)
++#endif
++// the Gated DeltaNet's key heads and value heads (of 128 dims) per rank (gdn.cuh GDN_H, GDN_HV; gdn_t.cuh GT_H, GT_HV)
++#ifndef PEAR_GDN_H
++#define PEAR_GDN_H (16 / PEAR_TP)
++#endif
++#ifndef PEAR_GDN_HV
++#define PEAR_GDN_HV (48 / PEAR_TP)
++#endif
++// the GDN core's items per value head, each an even run of its 128 state rows (gdn_t.cuh GT_HEAD_ITEMS): 3 at TP1 (48
++// heads: 144 items), 6 at TP2 (24 heads: the same 144 items, one per SM, of half the rows)
++#ifndef PEAR_GDN_HEAD_ITEMS
++#define PEAR_GDN_HEAD_ITEMS (3 * PEAR_TP)
++#endif
++
++static_assert(PEAR_TP == 1 || PEAR_TP == 2, "PEAR_TP: the whole model or one rank of vLLM's TP2");
++static_assert(PEAR_ATT_HQ * PEAR_TP == 24 && PEAR_ATT_HKV * PEAR_TP == 4 && PEAR_GDN_H * PEAR_TP == 16 &&
++                  PEAR_GDN_HV * PEAR_TP == 48,
++              "the per-rank heads: the model's (24 query, 4 KV heads; 16 key, 48 value heads) over PEAR_TP ranks");
++static_assert(PEAR_GDN_HV * PEAR_GDN_HEAD_ITEMS == 144, "the GDN core's items: 144 per rank (one per SM)");
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/attention.cuh b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/attention.cuh
+index 57f077e..402cf73 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/attention.cuh
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/attention.cuh
+@@ -1,19 +1,22 @@
+-// Full-attention core of a step of T <= ATT_NT tokens (Qwen3.5: 24 query heads, 4 KV heads of 256) on vLLM's paged
+-// bf16 KV cache, as megakernel instructions: OP_ATTN, a split-KV flash attention on the tensor cores, and
+-// OP_ATTN_COMBINE, the splits' merge into the o_proj's FP8 operand.
++// Full-attention core of a step of T <= ATT_NT tokens (Qwen3.5: 24 query heads, 4 KV heads of 256; the build's
++// shard's, ../../common/csrc/tp.cuh: TP2 one rank's 12 and 2) on vLLM's paged bf16 KV cache, as megakernel
++// instructions: OP_ATTN, a split-KV flash attention on the tensor cores, and OP_ATTN_COMBINE, the splits' merge into the
++// o_proj's FP8 operand.
+ #pragma once
+ #include "common.cuh"
+ #include "../../common/csrc/step.cuh"
++#include "../../common/csrc/tp.cuh"
+ 
+ namespace mk {
+ 
+-constexpr int ATT_HQ = 24, ATT_HKV = 4, ATT_D = 256, ATT_G = ATT_HQ / ATT_HKV;
++constexpr int ATT_HQ = PEAR_ATT_HQ, ATT_HKV = PEAR_ATT_HKV, ATT_D = 256, ATT_G = ATT_HQ / ATT_HKV;
+ constexpr int ATT_NT = 8;                              // tokens per step at most
+ constexpr int ATT_ROWS = ATT_G * ATT_NT;               // query rows per kv head at most
+-constexpr int ATT_KOFF = ATT_HQ * 2 * ATT_D;           // 12288: k in the qkv projection (q|gate per head before it)
+-constexpr int ATT_VOFF = ATT_KOFF + ATT_HKV * ATT_D;   // 13312
+-constexpr int ATT_QKV = ATT_VOFF + ATT_HKV * ATT_D;    // 14336: the projection's outputs per token
+-constexpr int ATT_OUT = ATT_HQ * ATT_D;                // 6144: the attention's output per token (the o_proj's K)
++constexpr int ATT_KOFF = ATT_HQ * 2 * ATT_D;           // 12288 (TP2 6144): k in the qkv projection (q|gate per head first)
++constexpr int ATT_VOFF = ATT_KOFF + ATT_HKV * ATT_D;   // 13312 (6656)
++constexpr int ATT_QKV = ATT_VOFF + ATT_HKV * ATT_D;    // 14336 (7168): the projection's outputs per token
++constexpr int ATT_OUT = ATT_HQ * ATT_D;                // 6144 (3072): the attention's output per token (the o_proj's K)
++static_assert(ATT_G == 6 && (PEAR_TP != 1 || (ATT_QKV == 14336 && ATT_OUT == 6144)), "the GQA group; TP1's shapes");
+ constexpr int ATT_PAGE = 64;                           // tokens per page (4 ring stages): 1 or 2 kernel blocks
+ constexpr uint32_t ATT_SLOTS = 4;                      // ring stages per page
+ // extension stages: ATT_XS more 16 KB stages, slot e at xb + e * ATT_SLOT (the B buffers' region, the last reaching
+@@ -25,7 +28,13 @@ constexpr uint32_t ATT_BOX = 8192;                     // one TMA box: 64 keys x
+ constexpr uint32_t ATT_PO_BLOCK = ATT_NT * 64 * 2;    // a partial block: [NT tokens][64 dims] bf16 (1 KB)
+ constexpr uint32_t ATT_T_O = 0, ATT_T_S = 256, ATT_T_Q = 384;  // TMEM columns
+ constexpr float ATT_RESCALE = 8.0f;                    // O is rescaled once a row's max grows by more (base 2)
+-constexpr int ATT_MAX_SPLITS = 40;                     // splits per kv head at most (schedule.py; the combine's blocks)
++constexpr int ATT_MAX_SPLITS = PEAR_ATT_MAX_SPLITS;    // splits per kv head at most (schedule.py; the combine's blocks)
++// the combine's partial blocks of an item in smem: ATT_MAX_SPLITS blocks ending at the staging buffer's end, at stg +
++// ATT_PO_OFF: TP1's 40 fill it (offset 0); TP2's 64 reach 24 KB below it, into the B buffers' region (no operand there
++// between the split and o_proj's prologue; the combine's weights at its start)
++constexpr int ATT_STG_BYTES = 40960;                   // the prologue's staging buffer (megakernel.cu STG_BYTES)
++constexpr int ATT_PO_OFF = ATT_MAX_SPLITS * (int)ATT_PO_BLOCK > ATT_STG_BYTES
++                               ? ATT_STG_BYTES - ATT_MAX_SPLITS * (int)ATT_PO_BLOCK : 0;
+ constexpr int ATT_BAR_PRO = 1;                         // the prologue warps' named barrier (megakernel.cu BAR_PRO)
+ // the query rows' fp32 sums, copied by cp.async (one round trip) into slots of ATT_QSLOT bytes, normed in place; the
+ // slots end at the rope rows (stg + ATT_RT_OFF): in the staging buffer at T <= 4, into the B buffers' region at T = 8
+@@ -779,8 +788,8 @@ __device__ void attn_split(const Instr& in, const AttnDesc& g, const float* qkv_
+ }
+ 
+ // ---- OP_ATTN_COMBINE: item (query head, 64-dim quarter), every token. Its partial blocks (one per split, 1 KB,
+-// contiguous) by one bulk copy into stg, the splits' m, l loaded meanwhile (lane i: splits i, i + 32; the weights
+-// through smem); thread: token t = warp, dims 2 lane, 2 lane + 1 of the quarter; the merge in split order ----
++// contiguous) by one bulk copy into stg + ATT_PO_OFF, the splits' m, l loaded meanwhile (lane i: splits i, i + 32; the
++// weights through smem); thread: token t = warp, dims 2 lane, 2 lane + 1 of the quarter; the merge in split order ----
+ static_assert(ATT_MAX_SPLITS <= 64 && ATT_MAX_SPLITS % 4 == 0, "the splits' m, l in two registers per lane; groups of 4");
+ template <int NPRO_T>
+ __device__ void attn_combine(const Instr& in, const AttnDesc& g, const float* qkv_acc, float qkv_alpha, const uint32_t* counters,
+@@ -814,7 +823,7 @@ __device__ void attn_combine(const Instr& in, const AttnDesc& g, const float* qk
+       wait_counter(counters + in.dep, dep_target);
+       asm volatile("fence.proxy.async.global;" ::: "memory");  // the acquired blocks, for the bulk copy
+       mbar_expect_tx(&att_bar[AB_C], ns * ATT_PO_BLOCK);
+-      bulk_g2s(stg, po, ns * ATT_PO_BLOCK, &att_bar[AB_C]);
++      bulk_g2s(stg + ATT_PO_OFF, po, ns * ATT_PO_BLOCK, &att_bar[AB_C]);
+     }
+     named_sync(ATT_BAR_PRO, NPRO_T);
+   }
+@@ -850,9 +859,9 @@ __device__ void attn_combine(const Instr& in, const AttnDesc& g, const float* qk
+     __syncwarp();
+     if (!is_dry_run) mbar_wait(&att_bar[AB_C], cn & 1);
+     // this thread's bf16 pair of split p: block p, token t, 16-byte piece lane / 4 (at (piece ^ t) % 8), word lane % 4
+-    const uint8_t* src = stg + t * 128 + (((lane >> 2) ^ t) & 7) * 16 + (lane & 3) * 4;
++    const uint8_t* src = stg + ATT_PO_OFF + t * 128 + (((lane >> 2) ^ t) & 7) * 16 + (lane & 3) * 4;
+     float P0 = 0.f, P1 = 0.f;  // (two accumulators per value: even / odd splits)
+-    // groups of 4 splits up to ns rounded up, each group's loads first (the blocks past ns: within stg, not used)
++    // groups of 4 splits up to ns rounded up, each group's loads first (the blocks past ns: in smem, not used)
+ #pragma unroll 1
+     for (uint32_t p0 = 0; p0 < ns; p0 += 4) {
+       const float4 w4 = *reinterpret_cast<const float4*>(ws + p0);
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/common.cuh b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/common.cuh
+index de3c84d..c9dda53 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/common.cuh
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/common.cuh
+@@ -269,6 +269,19 @@ __device__ __forceinline__ uint64_t ld_relaxed_b64(const uint64_t* p) {
+ __device__ __forceinline__ void st_relaxed_b64(uint64_t* p, uint64_t v) {
+   asm volatile("st.relaxed.gpu.global.b64 [%0], %1;" ::"l"(p), "l"(v) : "memory");
+ }
++// (TP2) 8-byte relaxed accesses at system scope: the FIN exchange's tagged words {fp32, step_seq} between the two GPUs
++// (megakernel.cu tp2_exchange): the store to the peer's mapping, the poll of this GPU's slot. Strong (morally strong
++// with the peer's access at sys scope) and single-copy atomic (an aligned 8-byte scalar), so a word read with the
++// launch's tag holds that launch's value; relaxed, so neither waits behind the SM's loads in flight as a release or
++// a fence would (see wait_counter)
++__device__ __forceinline__ void st_relaxed_sys_b64(uint64_t* p, uint64_t v) {
++  asm volatile("st.relaxed.sys.global.b64 [%0], %1;" ::"l"(p), "l"(v) : "memory");
++}
++__device__ __forceinline__ uint64_t ld_relaxed_sys_b64(const uint64_t* p) {
++  uint64_t v;
++  asm volatile("ld.relaxed.sys.global.b64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
++  return v;
++}
+ // 4-byte tagged words {bf16, 16-bit token} (in_proj_z -> out_proj's gate): a vector load is one access per element
+ __device__ __forceinline__ void st_relaxed_b32(uint32_t* p, uint32_t v) {
+   asm volatile("st.relaxed.gpu.global.b32 [%0], %1;" ::"l"(p), "r"(v) : "memory");
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/gdn_t.cuh b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/gdn_t.cuh
+index 0487f02..340af72 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/gdn_t.cuh
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/gdn_t.cuh
+@@ -1,18 +1,26 @@
+ // Gated DeltaNet core of a step of T <= 8 tokens under replaySSM, as megakernel instructions: one instruction per
+-// (value head hv, third of its 128 state rows), 144 items (GDN_ITEMS), run by the 256 prologue threads: the state rows
+-// replay the previous block's committed tokens, then give this block's outputs by the delta rule's parallel form.
++// (value head hv, third of its 128 state rows; TP2: a sixth), 144 items (GDN_ITEMS), run by the 256 prologue threads:
++// the state rows replay the previous block's committed tokens, then give this block's outputs by the delta rule's
++// parallel form. The heads are the build's shard's (../../common/csrc/tp.cuh: TP2 one rank's 8 key and 24 value heads).
+ #pragma once
+ #include "common.cuh"
++#include "../../common/csrc/tp.cuh"
+ 
+ namespace mk {
+ 
+-constexpr int GT_H = 16, GT_HV = 48, GT_K = 128, GT_V = 128;
+-constexpr int GT_CONV = 2 * GT_H * GT_K + GT_HV * GT_V;  // 10240: q, k, v channels
++constexpr int GT_H = PEAR_GDN_H, GT_HV = PEAR_GDN_HV, GT_K = 128, GT_V = 128;
++constexpr int GT_HV_PER_H = GT_HV / GT_H;  // value heads per key head (3): its first one's items write q / k
++constexpr int GT_CONV = 2 * GT_H * GT_K + GT_HV * GT_V;  // 10240 (TP2: 5120): q, k, v channels
+ constexpr int GT_QOFF = 0, GT_KOFF = GT_H * GT_K, GT_VOFF = 2 * GT_H * GT_K;
+-constexpr int GT_ITEMS = GT_HV * 3;
++// a value head's items (gt_item: even runs of its rows; GDN_HEAD_ITEMS) and theirs: 48 x 3 (TP2: 24 x 6)
++constexpr int GT_HEAD_ITEMS = PEAR_GDN_HEAD_ITEMS;
++constexpr int GT_ITEMS = GT_HV * GT_HEAD_ITEMS;
+ constexpr int GT_MAXT = 8;
+ constexpr int GT_SEQ = GT_MAXT + 3;  // record entries per channel: the window (3), the block's inputs (<= MAXT)
+-constexpr int GT_MAXR = 44;          // state rows per item (42, 42, 44)
++constexpr int GT_MAXR = 44;          // state rows per item at most (42, 42, 44; TP2 20, 22, 22, 20, 22, 22)
++static_assert(PEAR_TP != 1 || (GT_CONV == 10240 && GT_ITEMS == 144), "TP1: the whole model's shapes");
++static_assert(GT_HV % GT_H == 0 && 2 * ((GT_V / 2 + GT_HEAD_ITEMS - 1) / GT_HEAD_ITEMS) <= GT_MAXR,
++              "an item's rows (gt_item)");
+ constexpr int GT_DMODEL = 5120;      // in_proj_ba's K (GT_BA_DOT)
+ constexpr int GT_NT = 256;           // threads
+ // the instances compiled in: T = 8 (bit 1), T = 4 (5), any T (2), the split mode's T = 8 / 4 cores (6)
+@@ -37,7 +45,7 @@ constexpr uint32_t GTR_HDR = 0;      // int32 [GTR_P] the block's first position
+ constexpr int GTR_P = 0;             // GTR_HDR's word P
+ constexpr int GTR_T = 1;             // its word T
+ constexpr uint32_t GTR_SEQ = 256;    // bf16 [GT_SEQ][GT_CONV]: entry e, the conv input at position P - 3 + e
+-constexpr uint32_t GTR_AB = GTR_SEQ + GT_SEQ * GT_CONV * 2;  // bf16 [GT_MAXT][2 * GT_HV]: head h's b at h, a at 48 + h
++constexpr uint32_t GTR_AB = GTR_SEQ + GT_SEQ * GT_CONV * 2;  // bf16 [GT_MAXT][2 * GT_HV]: head h's b at h, a at HV + h
+ constexpr uint32_t GTR_BYTES = (GTR_AB + GT_MAXT * 2 * GT_HV * 2 + 255) / 256 * 256;
+ 
+ // the step's words for this op (int32, GdnTDesc::step)
+@@ -68,10 +76,10 @@ enum GdnBaMode : uint32_t {  // b / a of this block's tokens: in_proj_ba's bf16
+   GT_BA_DOT = 0,   // T = 1: dot products of its rows (ba_w) with the normed input bf16 at GT_XN_OFF
+   GT_BA_SMEM = 1,  // fp32 sums [2][GT_MAXT] (b, then a) at GT_BA_OFF, left by in_proj_qkv's prologue on this SM
+   GT_BA_OP = 2,    // after the dependency's counter: an op's bf16 output, token t's b of head h at
+-                   // ba + t * GT_BA_RS + h, a at + 48 (copy epoch & 1 at + ba_stride bytes)
++                   // ba + t * GT_BA_RS + h, a at + GT_HV (copy epoch & 1 at + ba_stride bytes)
+ };
+ // GT_BA_OP: the op's token row stride, its M tiles' rows (an ACC_CNT op writes token t's outputs at t * mtiles * 128:
+-// the 96 rows in one tile)
++// the 2 GT_HV rows, 96 (TP2: 48), in one tile)
+ constexpr uint32_t GT_BA_RS = (2 * GT_HV + 127) / 128 * 128;
+ constexpr uint32_t GT_BETA_BF16 = 1;  // GdnTDesc::flags: beta rounded to bf16
+ // GdnTDesc::flags: the split mode's core: the replay is an instruction of its own (gdn_t_replay_any, OP_GDNT_PRE, any
+@@ -79,7 +87,7 @@ constexpr uint32_t GT_BETA_BF16 = 1;  // GdnTDesc::flags: beta rounded to bf16
+ // its window in its record copy (entries 0..2), where the core starts from (no replay, no previous block's record)
+ constexpr uint32_t GT_REPLAYED = 2;
+ // GdnTDesc::flags: the output phase applies out_proj's gated RMSNorm (FLA's y = (x * rstd) * w * (z * sigmoid(z)) per
+-// head, x = bf16(o), the head's three items' sums of squares through ssx) and writes e4m3(clamp(y * inv_s)) into act in
++// head, x = bf16(o), the head's items' sums of squares through ssx) and writes e4m3(clamp(y * inv_s)) into act in
+ // out_proj's B layout, which out_proj only bulk-copies (PRO_ACT)
+ constexpr uint32_t GT_GNORM = 4;
+ 
+@@ -113,7 +121,7 @@ struct GdnTDesc {        // an OpDesc's 256 bytes (schedule.py GDNT)
+   uint64_t zw;           // in_proj_z's tagged words [NT][zrs] {bf16, token16} (0: layer 0, z from the qkvz sums at qw)
+   uint64_t act;          // out_proj's FP8 operand: K chunk (head) h's GT_MAXT rows at act + h * GT_CHUNK_B (B layout)
+   uint64_t nw;           // the gated norm's weight bf16 [V]
+-  uint64_t ssx;          // the heads' partial sums of squares {fp32, token32} [HV][3][GT_MAXT]
++  uint64_t ssx;          // the heads' partial sums of squares {fp32, token32} [HV][GT_HEAD_ITEMS][GT_MAXT]
+   float eps, inv_s;      // the gated norm's epsilon; 1 / out_proj's FP8 input scale
+   uint32_t zrs;          // in_proj_z's token row stride (values)
+   uint32_t act_stride;   // bytes between act's parity copies: out_proj polls copy epoch & 1 for bytes still 0xFF (no
+@@ -183,13 +191,14 @@ struct GtItem {
+ __device__ __forceinline__ GtItem gt_item(uint32_t item) {
+   GtItem it;
+   it.has_work = item < GT_ITEMS;
+-  it.hv = it.has_work ? item / 3 : 0;
+-  it.rb = it.has_work ? item % 3 : 0;
+-  // rows [v0, v1) of the head: even boundaries (0, 42, 84, 128: the tagged words carry row pairs)
+-  it.v0 = 2 * ((GT_V / 2) * it.rb / 3);
+-  const int v1 = it.rb == 2 ? GT_V : 2 * ((GT_V / 2) * (it.rb + 1) / 3);
++  it.hv = it.has_work ? item / GT_HEAD_ITEMS : 0;
++  it.rb = it.has_work ? item % GT_HEAD_ITEMS : 0;
++  // rows [v0, v1) of the head: even boundaries (0, 42, 84, 128; TP2 0, 20, 42, 64, 84, 106, 128: the tagged words carry
++  // row pairs)
++  it.v0 = 2 * ((GT_V / 2) * it.rb / GT_HEAD_ITEMS);
++  const int v1 = it.rb == GT_HEAD_ITEMS - 1 ? GT_V : 2 * ((GT_V / 2) * (it.rb + 1) / GT_HEAD_ITEMS);
+   it.R = it.has_work ? v1 - it.v0 : 0;
+-  it.ih = it.hv / (GT_HV / GT_H);
++  it.ih = it.hv / GT_HV_PER_H;
+   return it;
+ }
+ 
+@@ -310,7 +319,7 @@ struct GtDep {
+   uint32_t gate_rng;
+   uint64_t* stg2_full;
+   // the op's own completion counter and its full target: on a first step the q / k window is read from vLLM's conv slot
+-  // by the 9 items of a key head, so a boundary candidate's window there waits until every item has released
++  // by the 9 items of a key head (TP2: 18), so a boundary candidate's window there waits until every item has released
+   const uint32_t* done_ctr;
+   uint32_t done_target;
+   float* dbg_o;  // (debug) the outputs in fp32 [GT_MAXT][HV * V]; null: off
+@@ -594,7 +603,7 @@ __device__ __forceinline__ void gdn_t_core(uint32_t item, const GdnTDesc& g, uin
+   if (MODE == 1 && it.has_work) {  // this block's window (the replay's shifted one) into its record copy, entries 0..2
+     __nv_bfloat16* so =
+         reinterpret_cast<__nv_bfloat16*>(reinterpret_cast<uint8_t*>(g.rec) + (size_t)parity * GTR_BYTES + GTR_SEQ);
+-    if (it.hv % 3 == 0 && it.rb == 0) so[ch] = __float2bfloat16(w0), so[GT_CONV + ch] = __float2bfloat16(w1), so[2 * GT_CONV + ch] = __float2bfloat16(w2);
++    if (it.hv % GT_HV_PER_H == 0 && it.rb == 0) so[ch] = __float2bfloat16(w0), so[GT_CONV + ch] = __float2bfloat16(w1), so[2 * GT_CONV + ch] = __float2bfloat16(w2);
+     if (has_v)
+       so[chv] = __float2bfloat16(u0), so[GT_CONV + chv] = __float2bfloat16(u1),
+           so[2 * GT_CONV + chv] = __float2bfloat16(u2);
+@@ -774,11 +783,12 @@ __device__ __forceinline__ void gdn_t_core(uint32_t item, const GdnTDesc& g, uin
+   }
+   // the conv over [window, inputs]: raw q / k (V: keys at slots t, queries at 8 + t) and v (VV) of the T tokens, the
+   // q / k sums of squares per warp; this block's record: [window, inputs] of the q / k channels by one of the 9 items
+-  // of the key head, of v by its owner (copy parity: no reader in this step); direct: the window after the token only
++  // of the key head (TP2: 18), of v by its owner (copy parity: no reader in this step); direct: the window after the
++  // token only
+   {
+     __nv_bfloat16* so =
+         reinterpret_cast<__nv_bfloat16*>(reinterpret_cast<uint8_t*>(g.rec) + (size_t)parity * GTR_BYTES + GTR_SEQ);
+-    const bool wq_rec = it.has_work && it.hv % 3 == 0 && it.rb == 0, wv_rec = it.has_work && has_v;
++    const bool wq_rec = it.has_work && it.hv % GT_HV_PER_H == 0 && it.rb == 0, wv_rec = it.has_work && has_v;
+     if (is_direct) {  // (T = 1: the window after the token, entries 0..2: inputs P - 2 .. P)
+       if (wq_rec) so[ch] = __float2bfloat16(w1), so[GT_CONV + ch] = __float2bfloat16(w2), so[2 * GT_CONV + ch] = __float2bfloat16(xq[0]);
+       if (wv_rec) so[chv] = __float2bfloat16(u1), so[GT_CONV + chv] = __float2bfloat16(u2), so[2 * GT_CONV + chv] = __float2bfloat16(xv[0]);
+@@ -953,8 +963,9 @@ __device__ __forceinline__ void gdn_t_core(uint32_t item, const GdnTDesc& g, uin
+     }
+     if (REP || (g.flags & GT_GNORM)) {
+       // out_proj's gated RMSNorm and FP8 operand (GT_GNORM): x = bf16(o), the item's per-token sums of squares (warps
+-      // 0-1) published and the head's three items' polled (rb 0, 1, 2), z of the rows (in_proj_z's words; layer 0: the
+-      // qkvz sums); y = bf16((x rstd) w (z sigmoid z)), its e4m3 code of y / s_in into out_proj's B layout (row pairs)
++      // 0-1) published and the head's other items' polled (rb 0, 1, 2; TP2: 0 .. 5), z of the rows (in_proj_z's words;
++      // layer 0: the qkvz sums); y = bf16((x rstd) w (z sigmoid z)), its e4m3 code of y / s_in into out_proj's B layout
++      // (row pairs)
+       const uint32_t tok = epoch + 1;
+       const int b = it.v0 + row;  // (the row's byte in its head's chunk: 16-byte group b / 16 of each token row)
+       // the rows' z, loaded first (in flight during the sums and the partials' exchange)
+@@ -999,14 +1010,18 @@ __device__ __forceinline__ void gdn_t_core(uint32_t item, const GdnTDesc& g, uin
+           if (t < T) ms->gn[wp][t] = s_[t];
+       }
+       named_sync(bar2, GT_PAIR_THREADS);  // (warps 0-1; the coefficient warps are past their use of this barrier)
+-      uint64_t* ssx = reinterpret_cast<uint64_t*>(ms->go_ssx) + (size_t)it.hv * 3 * GT_MAXT;
++      uint64_t* ssx = reinterpret_cast<uint64_t*>(ms->go_ssx) + (size_t)it.hv * GT_HEAD_ITEMS * GT_MAXT;
+       if (pt < T)  // this item's part of the head's sum of squares for token pt
+         st_relaxed_b64(ssx + it.rb * GT_MAXT + pt, ((uint64_t)tok << 32) | __float_as_uint(ms->gn[0][pt] + ms->gn[1][pt]));
+-      // every thread: the other two items' parts of every token and its rows' z words, polled in one loop (one round
+-      // trip after the later of the two, not the exchange's then z's)
+-      const int r1 = it.rb == 0 ? 1 : 0, r2 = it.rb == 2 ? 1 : 2;
+       const uint32_t tok16 = tok & 0xffffu;
+-      uint64_t w1[GT_MAXT], w2[GT_MAXT];
++      // (three items a head) every thread: the other two items' parts of every token and its rows' z words, polled in
++      // one loop (one round trip after the later of the two, not the exchange's then z's)
++      // (GT_HEAD_ITEMS > 3, TP2: lane t < T polls the other items' parts of token t, then sums the head's in the order
++      // rb 0, 1, ..; every lane takes each token's sum from its lane: the parts' words not held by every thread)
++      [[maybe_unused]] uint64_t w1[GT_MAXT], w2[GT_MAXT];
++      [[maybe_unused]] float hsum[GT_MAXT];  // (GT_HEAD_ITEMS > 3) the head's sum of squares of token t
++      if constexpr (GT_HEAD_ITEMS == 3) {
++      const int r1 = it.rb == 0 ? 1 : 0, r2 = it.rb == 2 ? 1 : 2;
+ #pragma unroll
+       for (int t = 0; t < GT_MAXT; t++) {
+         w1[t] = w2[t] = (uint64_t)tok << 32;
+@@ -1025,6 +1040,34 @@ __device__ __forceinline__ void gdn_t_core(uint32_t item, const GdnTDesc& g, uin
+         }
+         if (all_current) break;
+       }
++      } else {
++        const bool polls = lane < T;  // (lane t: token t's parts)
++        uint64_t wh[GT_HEAD_ITEMS];
++#pragma unroll
++        for (int j = 0; j < GT_HEAD_ITEMS; j++) {
++          wh[j] = (uint64_t)tok << 32;
++          if (polls && j != it.rb) wh[j] = ld_relaxed_b64(ssx + j * GT_MAXT + lane);
++        }
++        for (;;) {
++          bool all_current = true;
++#pragma unroll
++          for (int j = 0; j < GT_HEAD_ITEMS; j++)
++            if (polls && j != it.rb && (uint32_t)(wh[j] >> 32) != tok)
++              all_current = false, wh[j] = ld_relaxed_b64(ssx + j * GT_MAXT + lane);
++#pragma unroll
++          for (int t = 0; t < GT_MAXT; t++)
++            if (t < T && (REP || zw) && (zr[t] >> 16) != tok16)
++              all_current = false, zr[t] = ld_relaxed(zw + (size_t)t * zrs + chz);
++          if (__all_sync(0xffffffffu, all_current)) break;  // (warps 0-1 converged: the row pairs' region)
++        }
++        // (this item's own part: the value it published, from smem)
++        const float own_sum = polls ? ms->gn[0][lane] + ms->gn[1][lane] : 0.f;
++        float hs = it.rb == 0 ? own_sum : __uint_as_float((uint32_t)wh[0]);
++#pragma unroll
++        for (int j = 1; j < GT_HEAD_ITEMS; j++) hs += j == it.rb ? own_sum : __uint_as_float((uint32_t)wh[j]);
++#pragma unroll
++        for (int t = 0; t < GT_MAXT; t++) hsum[t] = __shfl_sync(0xffffffffu, hs, t);
++      }
+       constexpr float GNORM_N = 128.0f;  // the head's values: the norm's mean is over them
+       constexpr float E4M3_MAX = 448.f;  // the FP8 operand's largest magnitude
+       constexpr uint32_t SENTINEL_PAIR = 0xffffu;  // two of the sentinel bytes 0xFF
+@@ -1041,11 +1084,17 @@ __device__ __forceinline__ void gdn_t_core(uint32_t item, const GdnTDesc& g, uin
+       for (int t = 0; t < GT_MAXT; t++) {
+         if (t < T) {
+           // the head's sum of squares in the order rb 0, 1, 2 on every item (one rstd per token)
+-          const float own_sum = ms->gn[0][t] + ms->gn[1][t];
+-          const float v1 = __uint_as_float((uint32_t)w1[t]), v2 = __uint_as_float((uint32_t)w2[t]);
+-          const float p0 = it.rb == 0 ? own_sum : v1, p1 = it.rb == 0 ? v1 : it.rb == 1 ? own_sum : v2,
+-                      p2 = it.rb == 2 ? own_sum : v2;
+-          const float rstd = rsqrt_tri(((p0 + p1) + p2) / GNORM_N + eps);
++          float hs;
++          if constexpr (GT_HEAD_ITEMS == 3) {
++            const float own_sum = ms->gn[0][t] + ms->gn[1][t];
++            const float v1 = __uint_as_float((uint32_t)w1[t]), v2 = __uint_as_float((uint32_t)w2[t]);
++            const float p0 = it.rb == 0 ? own_sum : v1, p1 = it.rb == 0 ? v1 : it.rb == 1 ? own_sum : v2,
++                        p2 = it.rb == 2 ? own_sum : v2;
++            hs = (p0 + p1) + p2;
++          } else {
++            hs = hsum[t];
++          }
++          const float rstd = rsqrt_tri(hs / GNORM_N + eps);
+           const float zz = (REP || zw) ? bf16lo(zr[t]) : z_[t];
+           const float y = bf16_round(((x_[t] * rstd) * wn) * (zz * sigmoid_triton(zz)));
+           const float q = fminf(fmaxf(y * inv_s, -E4M3_MAX), E4M3_MAX);
+@@ -1232,7 +1281,7 @@ __device__ __forceinline__ void gdn_t_finish(uint32_t item, const GdnTDesc& g, u
+       __nv_bfloat16* cs = reinterpret_cast<__nv_bfloat16*>(g.conv_state) + slot * g.conv_slot_stride;
+ #pragma unroll
+       for (int e = 0; e < 3; e++) {
+-        if (it.hv % 3 == 0 && it.rb == 0) cs[(size_t)e * GT_CONV + ch] = so[(size_t)(e0 + e) * GT_CONV + ch];
++        if (it.hv % GT_HV_PER_H == 0 && it.rb == 0) cs[(size_t)e * GT_CONV + ch] = so[(size_t)(e0 + e) * GT_CONV + ch];
+         if (pt < it.R) cs[(size_t)e * GT_CONV + chv] = so[(size_t)(e0 + e) * GT_CONV + chv];
+       }
+     }
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu
+index 87ba774..7fd25cd 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu
+@@ -112,7 +112,8 @@ constexpr int STG_BYTES = 40960;  // prologue / core scratch: bulk-copied inputs
+ constexpr uint32_t K_NORM = 5120;  // the hidden size: the length the RMSNorm prologues are written for
+ // in_proj_qkv's prologue: its in_proj_ba rows past the fp32 residual row (pro_norm_rows BA)
+ constexpr int BA_OFF = K_NORM * 4;
+-constexpr uint32_t BA_OUT = 96;  // in_proj_ba's outputs: b of the 48 value heads, then a
++constexpr uint32_t BA_OUT = 2 * GDN_HV;  // in_proj_ba's outputs: b of the 48 value heads (TP2: 24), then a
++static_assert(PEAR_TP != 1 || BA_OUT == 96, "TP1: the whole model's in_proj_ba");
+ static_assert(BA_OFF + 2 * K_NORM * 2 <= STG_BYTES, "in_proj_ba's rows in the staging buffer");
+ // a B buffer slot: the operand's chunks, an NVFP4 operand's scales at SFB_OFF, past the SFB_CHUNKS chunks it has at
+ // most (an FP8 / BF16 operand, which may fill the slot, has none)
+@@ -200,12 +201,25 @@ struct OpDesc {  // 256 bytes (schedule.py DESC)
+   uint64_t res_in;  // PRO_NORM_RESID: the residual [NT][K]; PRO_GDN_NORM (gate_ll): in_proj_z's words; OP_ZERO: segment
+                     // sizes
+   uint64_t nw;      // norm weight (bf16), (1 + w) applied
+-  uint64_t x_out;   // PRO_NORM_RESID: fp32 x = output + residual [NT][K] (each instruction stores a slice of each
+-                    // row); EPI_LOGITS: the logits [NT][n_out]
+-  uint64_t r_out;   // PRO_NORM_RESID: bf16(x), the next residual [NT][K] (slices)
++  // (TP2: a FIN op, validated, has no prologue stores, so its x_out and r_out hold its receive slots; schedule.py
++  // tp2_slots)
++  union {
++    uint64_t x_out;       // PRO_NORM_RESID: fp32 x = output + residual [NT][K] (each instruction stores a slice of each
++                          // row); EPI_LOGITS: the logits [NT][n_out]
++    uint64_t recv_local;  // (TP2, FIN) this rank's receive slots of the op: the peer's partials [mtiles][NT][128] u64
++                          // tagged words {hi32 step_seq, lo32 fp32 or a bf16 pair} (tp2_exchange)
++  };
++  union {
++    uint64_t r_out;        // PRO_NORM_RESID: bf16(x), the next residual [NT][K] (slices)
++    uint64_t recv_remote;  // (TP2, FIN) the peer's receive slots of the op (its mapping on this GPU): this rank's
++                           // partials go there
++  };
+   uint64_t acc;     // this op's output accumulator, copy 0 (copy 1 at acc + acc_bytes), [NT][mtiles * 128]: ACC_F32 raw
+                     // sums, ACC_CNT counted words
+-  uint64_t rec;     // the step record (OP_EMBED, OP_ZERO)
++  union {
++    uint64_t rec;      // the step record (OP_EMBED, OP_ZERO)
++    uint64_t tp_rank;  // (TP2, FIN) this GPU's rank (0, 1): the partials' summation order
++  };
+   uint64_t p[4];    // ACC_CNT: bf16 output [NT][mtiles * 128], parts per M tile, parity stride, tagged words (ll_out);
+                     // EPI_SILU: the published operand, the split tiles' partial sums [mtiles][NT][128] fp32, flags
+                     // [mtiles] u32; ACC_F32 with Q_LL: p[3] the parts' tagged words [2][NT][mtiles * 128]
+@@ -218,7 +232,10 @@ struct OpDesc {  // 256 bytes (schedule.py DESC)
+   uint32_t xn;       // in_proj_qkv: 1 + the GDN core's desc whose b / a of this SM's item its prologue computes (sm.ba)
+   uint32_t ll;       // PRO_GDN_NORM: the core's output polled as tagged words at in0
+   uint32_t gate_ll;  // PRO_GDN_NORM: the gate z polled as tagged words at res_in (no copy, no wait)
+-  uint32_t qstash;   // (unused)
++  union {
++    uint32_t qstash;  // (unused)
++    uint32_t tp;      // (TP2, FIN) the ranks the op's K is split over: 2 exchanges the partials (0, 1: none)
++  };
+   uint32_t twin;     // the prologue also encodes the next instruction's B (its PRO_COPY_B op, same K and kind)
+   uint32_t act_stride;  // PRO_ACT: the operand validated, 2 copies this many bytes apart (copy epoch & 1; its producer
+                         // writes no 0xFF byte and resets the other copy to 0xFF: GT_GNORM), no dependency (0: one copy,
+@@ -240,6 +257,11 @@ static_assert(offsetof(OpDesc, fin) == 204 && offsetof(OpDesc, fslots) == 208 &&
+                   offsetof(OpDesc, shared_b_stride) == 228 && offsetof(OpDesc, shared_b) == 232 &&
+                   offsetof(OpDesc, shared_xn) == 240 && offsetof(OpDesc, shared_b_ext) == 248,
+               "OpDesc's FIN / shared-B fields (schedule.py DESC)");
++static_assert(offsetof(OpDesc, recv_local) == offsetof(OpDesc, x_out) && offsetof(OpDesc, recv_local) == 48 &&
++                  offsetof(OpDesc, recv_remote) == offsetof(OpDesc, r_out) && offsetof(OpDesc, recv_remote) == 56 &&
++                  offsetof(OpDesc, tp_rank) == offsetof(OpDesc, rec) && offsetof(OpDesc, tp_rank) == 72 &&
++                  offsetof(OpDesc, tp) == offsetof(OpDesc, qstash) && offsetof(OpDesc, tp) == 192,
++              "OpDesc's TP2 fields (schedule.py OpDescField RECV_LOCAL, RECV_REMOTE, TP_RANK, TP)");
+ // (shared B) a FIN op's finisher outputs and its norm consumer's parameters (schedule.py link_shared_b), 128 bytes
+ struct SharedBExt {
+   uint64_t ssq;       // [2][mtiles][NT] fp32: each M tile's sum of squares of x per token row (sentinel ~0u)
+@@ -262,8 +284,8 @@ struct SharedBExt {
+   uint64_t ssq_prev;  // (erstd) the previous boundary's slots (c_t's rstd), same layout; 0: the first boundary
+   uint64_t cs;        // (erstd) c_t published [2][NT] fp32 (tile 0's finisher; sentinel ~0u), the consumer's
+                       // f_t = rstd_t / c_t
+-  uint64_t baw;       // (xn) the consumer layer's in_proj_ba rows [96][K] bf16: the finishers store their tile's b / a
+-                      // partial dot products [2][mtiles][96][NT] fp32 (sentinel ~0u) at xn instead of bf16(x_n)
++  uint64_t baw;       // (xn) the consumer layer's in_proj_ba rows [BA_OUT][K] bf16: the finishers store their tile's
++                      // b / a partial dot products [2][mtiles][BA_OUT][NT] fp32 (sentinel ~0u) at xn, not bf16(x_n)
+ };
+ static_assert(offsetof(SharedBExt, erstd) == 100 && offsetof(SharedBExt, ssq_prev) == 104 &&
+                   offsetof(SharedBExt, cs) == 112,
+@@ -736,11 +758,12 @@ __device__ __forceinline__ void shared_b_reset(const SharedBExt& e, uint32_t mt,
+       for (int t = 0; t < NT; t++) xr[t * K] = ~0u;
+     }
+   }
+-  if (e.xn && e.baw) {  // the tile's [96][NT] b / a partials, 192 16-byte words over the 4 warps
++  if (e.xn && e.baw) {  // the tile's [96][NT] b / a partials, 192 16-byte words over the 4 warps (TP2: [48][NT], 96)
+     uint4* const pr = reinterpret_cast<uint4*>(reinterpret_cast<uint32_t*>(e.xn) + ((size_t)npar * e.mtiles + mt) * BA_OUT * NT);
+     const uint32_t ept = (uint32_t)q * 32 + lane;
+-    pr[ept] = make_uint4(~0u, ~0u, ~0u, ~0u);
+-    if (ept < BA_OUT * NT / 4 - 128) pr[128 + ept] = make_uint4(~0u, ~0u, ~0u, ~0u);
++    constexpr uint32_t BA_WORDS = BA_OUT * NT / 4;  // (its 16-byte words)
++    if (BA_WORDS >= 128 || ept < BA_WORDS) pr[ept] = make_uint4(~0u, ~0u, ~0u, ~0u);
++    if (BA_WORDS > 128 && ept < BA_WORDS - 128) pr[128 + ept] = make_uint4(~0u, ~0u, ~0u, ~0u);
+   } else if (e.xn) {
+     uint16_t* const xr = reinterpret_cast<uint16_t*>(e.xn) + (size_t)npar * NT * K + c;
+ #pragma unroll
+@@ -773,8 +796,9 @@ __device__ __noinline__ void xs_repoll(uint32_t wsm, const uint8_t* src, uint32_
+   }
+ }
+ // in_proj_ba's partial dot products of a finisher's tile, after its ssq slot: P[o][t] = sum over the tile's
+-// 128 channels c of W[o][c] bf16(v_t[c]) (o < 96: b of the 48 heads, then a), by mma.sync m16n8k16 (A: W's rows,
+-// prefetched into L2 at the instruction's start; B: bf16(v)), into xn [par][mt][96][NT] (~0u never written: 0x7fffffff)
++// 128 channels c of W[o][c] bf16(v_t[c]) (o < 96: b of the 48 heads, then a; TP2 48 of 24), by mma.sync m16n8k16 (A:
++// W's rows, prefetched into L2 at the instruction's start; B: bf16(v)), into xn [par][mt][96][NT] (~0u never written:
++// 0x7fffffff)
+ __device__ __forceinline__ void shared_b_ba_part(const SharedBExt& e, uint32_t xchg, uint32_t mt, int q, int lane, uint32_t par,
+                                                  uint32_t T, const float (&v)[NT]) {
+   constexpr uint32_t K = K_NORM;
+@@ -794,6 +818,8 @@ __device__ __forceinline__ void shared_b_ba_part(const SharedBExt& e, uint32_t x
+   float* const pr = reinterpret_cast<float*>(e.xn) + ((size_t)par * e.mtiles + mt) * BA_OUT * NT;
+   auto fix = [](float x) { return __float_as_uint(x) == ~0u ? __uint_as_float(0x7fffffffu) : x; };
+   const bool has_second_tile = q + 4 < (int)(BA_OUT / 16);  // (warps 0, 1: a second M tile)
++  // (TP2's 3 M tiles: warps 0-2 one each, warp 3 none)
++  const bool has_first_tile = BA_OUT / 16 >= 4 || q < (int)(BA_OUT / 16);
+   uint4 a0[2][4], a1[2][4];  // W's rows 16 m + g, 16 m + g + 8 of the warp's M tiles, the 4 channel groups
+ #pragma unroll
+   for (int u = 0; u < 2; u++) {
+@@ -802,12 +828,13 @@ __device__ __forceinline__ void shared_b_ba_part(const SharedBExt& e, uint32_t x
+                                                            (size_t)(16 * m + g) * K + mt * 128 + 8 * j);
+ #pragma unroll
+     for (int kq = 0; kq < 4; kq++) {
+-      a0[u][kq] = u == 0 || has_second_tile ? __ldg(w0 + 4 * kq) : make_uint4(0u, 0u, 0u, 0u);
+-      a1[u][kq] = u == 0 || has_second_tile ? __ldg(w0 + K + 4 * kq) : make_uint4(0u, 0u, 0u, 0u);
++      a0[u][kq] = (u == 0 && has_first_tile) || has_second_tile ? __ldg(w0 + 4 * kq) : make_uint4(0u, 0u, 0u, 0u);
++      a1[u][kq] = (u == 0 && has_first_tile) || has_second_tile ? __ldg(w0 + K + 4 * kq) : make_uint4(0u, 0u, 0u, 0u);
+     }
+   }
+ #pragma unroll
+   for (int u = 0; u < 2; u++) {
++    if (u == 0 && !has_first_tile) break;
+     if (u == 1 && !has_second_tile) break;
+     const int m = q + 4 * u;
+     float d[4] = {0.f, 0.f, 0.f, 0.f};
+@@ -1001,6 +1028,72 @@ __device__ __forceinline__ void shared_b_tail(const Smem& sm, uint32_t mt, int q
+   if (e.kind == KIND_FP8) shared_b_tail_kind<KIND_FP8>(sm, mt, q, lane, epoch, T, ob);
+   else shared_b_tail_kind<KIND_NVFP4>(sm, mt, q, lane, epoch, T, ob);
+ }
++#ifndef PEAR_TP
++#define PEAR_TP 1  // the ranks the kernel is built for (extension.py: -DPEAR_TP=2 for the _tp2 op namespace)
++#endif
++#if PEAR_TP == 2
++#ifndef PEAR_TP2_F32
++#define PEAR_TP2_F32 0  // (TP2) 1: the FIN partials exchanged as fp32, one a word; 0: as bf16 pairs, two a word
++#endif
++// (TP2) a FIN op's receive slots (schedule.py tp2_layout "fin_recv", tp2_slots): per FIN op instance (its own slots:
++// the peer may be an op ahead) [mtiles][NT][128] u64 words {hi32 step_seq, lo32 the partial: fp32, or bf16 rows 2j,
++// 2j + 1 (low, high half) in word j (the first NT / 2 words of a row)}, words by row so that a warp's store of word
++// j is 256 contiguous bytes. bf16 pairs halve the bytes on the link (its time grows with them: ~1.6 us at 80 KB a
++// boundary, ~2.4 us at 320 KB, measured on 2 x B300 NV18) and round each rank's partial as vLLM's TP2 does (its
++// row-parallel outputs are bf16, all-reduced in fp32): bf16(bf16(y_0) + bf16(y_1)) instead of bf16(y_0 + y_1)
++constexpr uint32_t TP2_TILE_WORDS = NT * 128;
++constexpr int TP2_VALS = PEAR_TP2_F32 ? 1 : 2;  // values a word
++constexpr int TP2_WORDS = NT / TP2_VALS;        // words a row
++static_assert(NT % 2 == 0 && TP2_WORDS * 128 <= (int)TP2_TILE_WORDS, "TP2: a tile's words");
++// (TP2) the finisher's exchange of its tile mt with the peer rank (this thread's output row): y, this rank's partial
++// before the residual (its own part, alpha applied, plus the tile's later parts), to the peer's slot, then the peer's
++// partial from this rank's slot, y = y_0 + y_1 in rank order (both ranks bit-identical: the same two values, each
++// rank's own rounded as the peer receives it, the same addition), rows t < T (the peer has the same T). Each word
++// carries its own validity (the launch's tag, SR_STEP_SEQ: no reset, no sentinel) and publishes nothing else, so
++// relaxed sys-scope accesses suffice, with no release or fence on the tile's path: a sys-scope release or fence would
++// wait for the SM's loads in flight (the TMA weight stream, common.cuh wait_counter). Re-polled without a backoff (the
++// tile's path, like the parts' words above)
++__device__ __forceinline__ void tp2_exchange(const OpDesc& d, uint32_t mt, int row, uint32_t T, float (&y)[NT]) {
++  const uint32_t seq = rec_step_seq();
++  const uint64_t tag = (uint64_t)seq << 32;
++  const uint32_t nw = (T + TP2_VALS - 1) / TP2_VALS;  // this launch's words a row
++  const size_t w0 = (size_t)mt * TP2_TILE_WORDS + row;
++  uint64_t* const remote = reinterpret_cast<uint64_t*>(d.recv_remote) + w0;
++  const uint64_t* const local = reinterpret_cast<const uint64_t*>(d.recv_local) + w0;
++  float own[NT];  // this rank's partial as the peer receives it
++#pragma unroll
++  for (int t = 0; t < NT; t++) own[t] = PEAR_TP2_F32 ? y[t] : bf16_round(y[t]);
++#pragma unroll
++  for (int j = 0; j < TP2_WORDS; j++) {
++    const uint32_t lo = PEAR_TP2_F32 ? __float_as_uint(own[j])
++                                     : (__float_as_uint(own[2 * j]) >> 16) | (__float_as_uint(own[2 * j + 1]) & 0xffff0000u);
++    if (j < (int)nw) st_relaxed_sys_b64(remote + j * 128, tag | lo);
++  }
++  uint64_t w[TP2_WORDS];  // (words past nw: the tag, never polled)
++#pragma unroll
++  for (int j = 0; j < TP2_WORDS; j++) w[j] = j < (int)nw ? ld_relaxed_sys_b64(local + j * 128) : tag;
++  bool all_tagged = true;
++#pragma unroll
++  for (int j = 0; j < TP2_WORDS; j++) all_tagged &= (uint32_t)(w[j] >> 32) == seq;
++#pragma unroll 1
++  while (!all_tagged) {  // the words not yet stored re-loaded, in rounds (an earlier launch's tag: not yet)
++    all_tagged = true;
++#pragma unroll
++    for (int j = 0; j < TP2_WORDS; j++)
++      if ((uint32_t)(w[j] >> 32) != seq) {
++        w[j] = ld_relaxed_sys_b64(local + j * 128);
++        all_tagged &= (uint32_t)(w[j] >> 32) == seq;
++      }
++  }
++  const bool is_rank0 = d.tp_rank == 0;
++#pragma unroll
++  for (int t = 0; t < NT; t++) {
++    const uint32_t lo = (uint32_t)w[t / TP2_VALS];
++    const float peer = PEAR_TP2_F32 ? __uint_as_float(lo) : __uint_as_float(t & 1 ? lo & 0xffff0000u : lo << 16);
++    if (t < (int)T) y[t] = is_rank0 ? __fadd_rn(own[t], peer) : __fadd_rn(peer, own[t]);
++  }
++}
++#endif
+ // FIN (shared B, ACC_CNT ops without the atomics): a tile's later parts store their partial sums (fp32, alpha applied);
+ // its first part, the last segment of its instruction, sums them after its own in one order (deterministic, other bits
+ // than the atomics'), then the tile's outputs: bf16 (SharedBExt::outs, or no shared B), the consumer's B (shared B)
+@@ -1112,6 +1205,11 @@ __device__ __forceinline__ void epilogue_fin(const Instr& in, const OpDesc& d, c
+               }
+             }
+         }
++#if PEAR_TP == 2
++        // (TP2) y, this rank's partial of the tile (fp32, alpha applied, the later parts added; FIN has no ACC_CNT
++        // words), plus the peer's, before the bf16 output and the residual
++        if (d.tp == 2) tp2_exchange(d, mt, row, T, y);
++#endif
+         uint32_t ob[NT];
+ #pragma unroll
+         for (int t = 0; t < NT; t++) ob[t] = __bfloat16_as_ushort(__float2bfloat16(y[t]));
+@@ -2010,7 +2108,7 @@ __device__ __forceinline__ void pro_norm_rows(const Instr& in, const OpDesc& d,
+   }
+ }
+ 
+-// in_proj_qkv's b / a of this SM's item (head hv) from the producer's partials (shared_xn's bit 0; [2][40][96][NT]
++// in_proj_qkv's b / a of this SM's item (head hv) from the producer's partials (shared_xn's bit 0; [2][40][BA_OUT][NT]
+ // fp32, sentinel ~0u): threads pt < 160 one 16-byte word each (4 token rows of b or a of a tile, re-polled) into scr
+ // [2][NT][40] (in_proj_ba's region, free with the partials); pro_ba_pub's 2 T output threads sum the 40 tiles in order
+ __device__ __forceinline__ void pro_ba_part(uint64_t xn_base, float* scr, float* ba, int pt, uint32_t hv, uint32_t T,
+@@ -2058,7 +2156,7 @@ constexpr uint32_t BA_T_HEAD_SHIFT = 8;     // pro_ba_pub's T argument: the item
+ constexpr uint32_t BA_T_ROWS_MASK = 0xffu;  // pro_ba_pub's T argument: the token rows T
+ // pro_ba_pub's T argument with the b / a partials: T, the item's value head in bits 8..
+ __device__ __forceinline__ uint32_t ba_t(const Instr& in, uint32_t T) {
+-  return T | (min(in.tile, (uint32_t)GDN_ITEMS - 1) / 3 << BA_T_HEAD_SHIFT);
++  return T | (min(in.tile, (uint32_t)GDN_ITEMS - 1) / GDN_HEAD_ITEMS << BA_T_HEAD_SHIFT);
+ }
+ // shared B, in_proj_qkv as a PRO_ACT consumer (OpDesc::xn): b / a of this SM's GDN item from the published bf16(x_n)
+ // ([2][NT][K], sentinel 0xFFFF; xn_base: copy 0) as pro_norm_rows' BA: per thread its 5 quads q = pt + 256 i
+@@ -2778,7 +2876,10 @@ __global__ void __cluster_dims__(2, 1, 1) __launch_bounds__(NTHREADS, 1) mk_main
+         static_assert(ATT_ROWS * ATT_QSLOT <= 2 * B_SLOT_BYTES + ATT_RT_OFF && ATT_XS * ATT_SLOT <= 2 * B_SLOT_BYTES + ATT_RT_OFF &&
+                       (NSTAGE * STAGE_BYTES) % 1024 == 0 && (2 * B_SLOT_BYTES) % 1024 == 0,
+                       "the query rows' slots, the extension stages (SW128-aligned)");
+-        static_assert(ATT_XM_OFF + ATT_XM_FLOATS * 4 <= STG_BYTES && ATT_MAX_SPLITS * ATT_PO_BLOCK <= STG_BYTES,
++        // (the combine's partial blocks at stg + ATT_PO_OFF: TP2's from the B buffers' region, past its weights)
++        static_assert(ATT_XM_OFF + ATT_XM_FLOATS * 4 <= STG_BYTES && ATT_STG_BYTES == STG_BYTES &&
++                          ATT_PO_OFF + ATT_MAX_SPLITS * (int)ATT_PO_BLOCK <= STG_BYTES &&
++                          NT * ATT_MAX_SPLITS * 4 <= 2 * B_SLOT_BYTES + ATT_PO_OFF,
+                       "attention scratch");
+         attn_split<NSTAGE, NPRO>(in, g, reinterpret_cast<const float*>(acc_copy(sd, epoch)), sd.alpha, a.counters,
+                                  dep_target(in), zero_target, sm.stages, STAGE_BYTES, sm.full, sm.empty, sm.stg, sm.xb, pt, cc,
+@@ -2956,12 +3057,15 @@ __global__ void __cluster_dims__(2, 1, 1) __launch_bounds__(NTHREADS, 1) mk_main
+       }
+       // in_proj_ba's b and a rows of this SM's GDN item's head, into the staging buffer (shared B: in_proj_qkv as a
+       // PRO_ACT consumer computes b / a from the published bf16(x_n), pro_ba_pub)
+-      // (shared B: bf16(x_n), or 0)
+-      const uint64_t shared_xn = has_stages && d.pro == PRO_ACT && d.xn ? shared_xn_of(a.descs[d.src]) : 0;
++      // (shared B: bf16(x_n), or 0; TP2 also without stages: in_proj_qkv's M tiles in two parts each leave SMs without
++      // a range (schedule.py split_halves), whose GDN items take their b / a from here all the same)
++      constexpr bool BA_WITHOUT_STAGES = PEAR_TP > 1;
++      const uint64_t shared_xn =
++          (has_stages || BA_WITHOUT_STAGES) && d.pro == PRO_ACT && d.xn ? shared_xn_of(a.descs[d.src]) : 0;
+       const bool bacp = (is_norm || shared_xn) && d.xn;
+       if (bacp) {
+         const GdnDesc& g = reinterpret_cast<const GdnDesc&>(a.descs[d.xn - 1]);
+-        const uint32_t hv = min(in.tile, (uint32_t)GDN_ITEMS - 1) / 3;
++        const uint32_t hv = min(in.tile, (uint32_t)GDN_ITEMS - 1) / GDN_HEAD_ITEMS;
+         bw = reinterpret_cast<const uint2*>(sm.stg + BA_OFF);
+         if (shared_xn & 1u) {
+           if (pt == 0) mbar_arrive(sm.stg2_full);  // (b / a partials: no rows; the barrier's phase as with the copy)
+@@ -3261,7 +3365,16 @@ bool mk_wait_flag(torch::Tensor flags, int64_t slot, int64_t seq, int64_t timeou
+   }
+ }
+ 
+-TORCH_LIBRARY(pear_deploy_blackwell_nvfp4, m) {
++// each build an op namespace of its own (extension.py: TP2's ..._tp2; macros of their own: they expand it before
++// TORCH_LIBRARY pastes it into its names, as rtx_blackwell/nvfp4/rtxpro6000/csrc/megakernel.cu MK_LIBRARY)
++#if PEAR_TP == 2
++#define MK_OP_NAMESPACE pear_deploy_blackwell_nvfp4_tp2
++#else
++#define MK_OP_NAMESPACE pear_deploy_blackwell_nvfp4
++#endif
++#define MK_LIBRARY(ns, m) TORCH_LIBRARY(ns, m)
++#define MK_LIBRARY_IMPL(ns, k, m) TORCH_LIBRARY_IMPL(ns, k, m)
++MK_LIBRARY(MK_OP_NAMESPACE, m) {
+   m.def("run(Tensor instrs, Tensor sm_off, Tensor descs, Tensor(a!) counters, Tensor ctr_count, Tensor(b!) epoch, int nsm, "
+         "Tensor rec, int trace=0, int strace=0, Tensor? rec_hdr=None, int draft=0, int sm_draft=0, int draft_sampler=0, "
+         "int draft_aux=0) -> ()");
+@@ -3270,11 +3383,11 @@ TORCH_LIBRARY(pear_deploy_blackwell_nvfp4, m) {
+         "Tensor(d!) logprobs, Tensor(e!) ranks) -> ()");
+   m.def("wait_flag(Tensor flags, int slot, int seq, int timeout_us) -> bool");
+ }
+-TORCH_LIBRARY_IMPL(pear_deploy_blackwell_nvfp4, CUDA, m) {
++MK_LIBRARY_IMPL(MK_OP_NAMESPACE, CUDA, m) {
+   m.impl("run", &mk_run);
+   m.impl("topk_logprobs", &mk_topk_logprobs);
+ }
+-TORCH_LIBRARY_IMPL(pear_deploy_blackwell_nvfp4, CompositeExplicitAutograd, m) {
++MK_LIBRARY_IMPL(MK_OP_NAMESPACE, CompositeExplicitAutograd, m) {
+   m.impl("make_tmap", &mk_make_tmap);
+   m.impl("wait_flag", &mk_wait_flag);
+ }

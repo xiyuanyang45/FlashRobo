@@ -1,0 +1,39 @@
+RoboLab on Isaac Sim 6.x: undo the mirrored gripper-width reading (opt-in, ROBOLAB_MIRRORED_PAD_GAP_CM=16.62).
+Applies to PEAR f32aa1f, with or without ../../1_post_training/3rdparty/patches:
+    git -C $PEAR_ROOT apply $PWD/patches/robolab-gripper-width.patch
+Changes mit-han-lab/pear's pear/envs/tool.py (Apache License 2.0).
+
+diff --git a/pear/envs/tool.py b/pear/envs/tool.py
+index 3f05e52..e51d24e 100644
+--- a/pear/envs/tool.py
++++ b/pear/envs/tool.py
+@@ -66,6 +66,7 @@ class EnvironmentTool(BaseTool):
+         """Opens ``episode`` and returns the first user turn's content with the result of its initial observation."""
+         steps_before, start_time = len(episode.actions), time.monotonic()
+         result = await self.client.open(episode.uid, episode.env_args)
++        self._correct_reading(result)
+         self._log_call(episode, steps_before, None, result, time.monotonic() - start_time)
+ 
+         return self._observation(result), result
+@@ -82,10 +83,21 @@ class EnvironmentTool(BaseTool):
+         steps_before, start_time = len(episode.actions), time.monotonic()
+         JsonBlockProtocol.check_action(action, self.env_class.SCHEMA)
+         result = await self.client.step(episode.uid, action)
++        self._correct_reading(result)
+         self._log_call(episode, steps_before, action, result, time.monotonic() - start_time)
+ 
+         return self._observation(result), result
+ 
++    def _correct_reading(self, result: EnvResult) -> None:
++        """RoboLab on Isaac Lab 3 (Isaac Sim 6.x; PEAR pins 5.1): the controller reads the finger pads' quaternions as
++        (w, x, y, z), Isaac Lab 3 gives (x, y, z, w), so the reported gap is mirrored about the gripper's axis:
++        (2 x the open gap) - the true gap, 8.3 open and 16.6 closed on nothing. With ROBOLAB_MIRRORED_PAD_GAP_CM
++        (16.62) in the workers' environment, the width becomes that sum minus the reading. Off without the variable."""
++        mirrored_sum = os.environ.get("ROBOLAB_MIRRORED_PAD_GAP_CM")
++        if mirrored_sum and self.env_class.__name__ == "RoboLabEnv" and result.get("state"):
++            gripper = result["state"]["gripper"]
++            gripper["width"] = round(max(0.0, float(mirrored_sum) - float(gripper["width"])), 1) + 0.0
++
+     async def close(self, episode: Episode) -> None:
+         """Ends the episode on its client."""
+         await self.client.close(episode.uid)

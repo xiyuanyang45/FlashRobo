@@ -1,0 +1,1 @@
+{"env_class": "pear.envs.robolab.env.RoboLabEnv", "data_source": "task", "env": {"task": ["BananaInBowlTask", "AppleAndYogurtInBowlTask"], "instruction_type": ["default"]}}

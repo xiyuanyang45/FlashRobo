@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FlashRobo <flashrobo@localhost>
+Date: Mon, 17 Sep 2001 00:00:00 +0000
+Subject: [PATCH 3/3] [envs][rollout] fix: run in containers and with a
+ pip-installed Isaac Sim 6.x
+
+Why: our training machines are containers, and PEAR's pinned Isaac Sim 5.1 crashes on recent NVIDIA drivers
+(595+), so our RoboDojo Apps ran on a pip-installed Isaac Sim 6.x. Every change is off unless its variable is
+set or the tool it replaces is missing:
+- RoboDojo: ROBODOJO_PYTHON (the Apps' python of a pip install), ROBODOJO_EXPERIENCE (the headless .kit file),
+  ROBODOJO_SKIP_DENOISER_WAIT (no OptiX denoiser line under 6.x), ROBODOJO_XDG_RUNTIME_DIR.
+- the replica metrics read the listening sockets from /proc when `ss` (iproute2) is missing.
+- the LMCache sidecar runs under taskset on the NUMA node's CPUs when numactl cannot bind memory.
+---
+ pear/envs/robodojo/apps.py              |  9 +++++-
+ pear/envs/robodojo/exec_isaac_python.sh |  5 +++
+ pear/envs/robodojo/kit_runtime.py       |  6 +++-
+ pear/monitor/metrics.py                 | 42 ++++++++++++++++++++++++-
+ pear/rollout/lmcache.py                 | 16 ++++++++--
+ 5 files changed, 72 insertions(+), 6 deletions(-)
+
+diff --git a/pear/envs/robodojo/apps.py b/pear/envs/robodojo/apps.py
+index 7edb175..06ad937 100644
+--- a/pear/envs/robodojo/apps.py
++++ b/pear/envs/robodojo/apps.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: RoboDojo Apps on a pip-installed Isaac Sim 6.x.
+ from __future__ import annotations
+ 
+ import os
+@@ -32,7 +33,8 @@ class RoboDojoApps:
+         "OPTIX_CACHE_PATH": "optix",
+     }
+     DIRECTORY_NAMES = (KIT_CACHE_DIR_NAME, *DIRECTORY_BY_VARIABLE.values())  # an App's own cache directories
+-    XDG_RUNTIME_DIR = Path("/tmp/xdg-runtime")  # the Apps' runtime directory
++    # the Apps' runtime directory; ROBODOJO_XDG_RUNTIME_DIR moves it off a /tmp that other users share
++    XDG_RUNTIME_DIR = Path(os.environ.get("ROBODOJO_XDG_RUNTIME_DIR", "/tmp/xdg-runtime"))
+     XDG_RUNTIME_DIR_MODE = 0o700  # what the runtime directory's users (NGX among them) require of it
+     OMP_THREAD_N = 4  # an App's OpenMP threads
+     # the scene a warm-up builds into its server's Kit cache
+@@ -121,6 +123,10 @@ class RoboDojoApps:
+         # where Apps start together; the registry stays off
+         kit_args += f" --ext-folder {self.kit_exts_dir} --/app/extensions/registryEnabled=false"
+ 
++        # Isaac Sim 6.x's Isaac Lab launcher no longer picks the headless rendering experience by itself:
++        # ROBODOJO_EXPERIENCE names the .kit file, as RoboDojo's own client is given it
++        experience = os.environ.get("ROBODOJO_EXPERIENCE")
++
+         return [
+             "--repo-root",
+             str(self.robodojo_root),
+@@ -128,6 +134,7 @@ class RoboDojoApps:
+             "--device",
+             self.DEVICE,
+             "--enable_cameras",
++            *(["--experience", experience] if experience else []),
+             "--kit_args",
+             kit_args,
+         ]
+diff --git a/pear/envs/robodojo/exec_isaac_python.sh b/pear/envs/robodojo/exec_isaac_python.sh
+index 55bbce4..c32a7b6 100755
+--- a/pear/envs/robodojo/exec_isaac_python.sh
++++ b/pear/envs/robodojo/exec_isaac_python.sh
+@@ -1,7 +1,12 @@
+ #!/bin/bash
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: RoboDojo Apps on a pip-installed Isaac Sim 6.x.
+ # /isaac-sim/python.sh with `exec`: the same variables, but Python replaces this shell. A server signals and
+ # reaps its Apps directly; python.sh would keep bash in between and turn every nonzero exit into 1.
+ set -e
++# a pip-installed Isaac Sim (ROBODOJO_PYTHON: its environment's python) needs none of the image's setup below
++if [ -n "${ROBODOJO_PYTHON:-}" ]; then
++  exec "$ROBODOJO_PYTHON" "$@"
++fi
+ ISAAC=${ISAAC_SIM_ROOT:-/isaac-sim}
+ export CARB_APP_PATH=$ISAAC/kit ISAAC_PATH=$ISAAC EXP_PATH=$ISAAC/apps
+ # shellcheck source=/dev/null
+diff --git a/pear/envs/robodojo/kit_runtime.py b/pear/envs/robodojo/kit_runtime.py
+index 677d7c9..ad69c30 100644
+--- a/pear/envs/robodojo/kit_runtime.py
++++ b/pear/envs/robodojo/kit_runtime.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: RoboDojo Apps on a pip-installed Isaac Sim 6.x.
+ import argparse
+ import ctypes
+ import logging
+@@ -92,7 +93,10 @@ class KitRuntime:
+ 
+         try:
+             self.shrink_openexr_pools()  # Kit's startup loaded both libraries and sized their pools to the machine
+-            self.wait_for_denoiser(stderr_fd)
++            # Isaac Sim 6.x's real-time renderer denoises with DLSS-RR (or not at all) and creates no OptiX
++            # denoiser: with ROBODOJO_SKIP_DENOISER_WAIT there is no line to wait for
++            if not os.environ.get("ROBODOJO_SKIP_DENOISER_WAIT"):
++                self.wait_for_denoiser(stderr_fd)
+             yield launcher.app
+         except BaseException:
+             os.write(stderr_fd, f"App failed\n{traceback.format_exc()}".encode())
+diff --git a/pear/monitor/metrics.py b/pear/monitor/metrics.py
+index 3a2a5f7..cc24636 100644
+--- a/pear/monitor/metrics.py
++++ b/pear/monitor/metrics.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: a fallback for containers without iproute2.
+ from __future__ import annotations
+ 
+ import collections
+@@ -162,7 +163,11 @@ class ReplicaMetrics:
+         """Runs on a node: ``ip:port`` of every vLLM server actor listener that answers /metrics with vLLM counters."""
+         listener_addresses = set()
+ 
+-        for line in subprocess.run(["ss", "-ltnpH"], capture_output=True, text=True).stdout.splitlines():
++        try:
++            lines = subprocess.run(["ss", "-ltnpH"], capture_output=True, text=True).stdout.splitlines()
++        except FileNotFoundError:  # a container without iproute2: the same lines from /proc
++            lines = ReplicaMetrics._listeners_from_proc()
++        for line in lines:
+             match = re.search(r"\s(\d+\.\d+\.\d+\.\d+):(\d+)\s", line)
+             if ReplicaMetrics.SERVER_ACTOR in line and match and not match.group(1).startswith(("0.0.0.0", "127.")):
+                 address = f"{match.group(1)}:{match.group(2)}"
+@@ -171,6 +176,41 @@ class ReplicaMetrics:
+ 
+         return sorted(listener_addresses)
+ 
++    @staticmethod
++    def _listeners_from_proc() -> list[str]:
++        """Lines shaped like `ss -ltnpH`'s (" <ip>:<port> ... users:(("<command>",pid=<n>,...))") for every listening
++        TCP socket of a process whose command line names the server actor, read from /proc."""
++        import os
++
++        lines = []
++        inodes: dict[str, str] = {}  # socket inode -> the owner's command line
++        for pid in (name for name in os.listdir("/proc") if name.isdigit()):
++            try:
++                command = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
++                if ReplicaMetrics.SERVER_ACTOR not in command:
++                    continue
++                for fd in os.listdir(f"/proc/{pid}/fd"):
++                    link = os.readlink(f"/proc/{pid}/fd/{fd}")
++                    if link.startswith("socket:["):
++                        inodes[link[8:-1]] = f'users:(("{command.split()[0]}",pid={pid},fd={fd}))'
++            except OSError:
++                continue
++        for table in ("/proc/net/tcp", "/proc/net/tcp6"):
++            try:
++                rows = open(table).read().splitlines()[1:]
++            except OSError:
++                continue
++            for row in rows:
++                fields = row.split()
++                if len(fields) < 10 or fields[3] != "0A" or fields[9] not in inodes:  # 0A = LISTEN
++                    continue
++                host, _, port = fields[1].rpartition(":")
++                host = host[-8:]  # an IPv4-mapped IPv6 address ends with the IPv4 words
++                ip = ".".join(str(int(host[i:i + 2], 16)) for i in (6, 4, 2, 0))
++                lines.append(f"LISTEN 0 4096 {ip}:{int(port, 16)} 0.0.0.0:* {inodes[fields[9]]}")
++
++        return lines
++
+     def _sample(self, address: str) -> ReplicaSample | None:
+         """The replica's metrics now, None for one its answer lacks; None when it does not answer."""
+         text = self._get(address)
+diff --git a/pear/rollout/lmcache.py b/pear/rollout/lmcache.py
+index bd60d35..81a64a7 100644
+--- a/pear/rollout/lmcache.py
++++ b/pear/rollout/lmcache.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: a fallback for containers that forbid set_mempolicy.
+ from __future__ import annotations
+ 
+ import os
+@@ -66,10 +67,16 @@ class LMCacheSidecar:
+                 f"need {self.l1_size_gb} GB tier + {self.NUMA_HEADROOM_GB} GB"
+             )
+ 
++        numa_prefix = ["numactl", f"--cpunodebind={numa_node}", f"--membind={numa_node}"]
++        # a container that forbids set_mempolicy cannot bind memory: the sidecar then runs on the node's CPUs
++        # (first touch places its tier there while the node has room), and its placement is not checked
++        self.numa_bound = subprocess.run([*numa_prefix, "true"], capture_output=True).returncode == 0
++        if not self.numa_bound:
++            node_cpus = Path(f"/sys/devices/system/node/node{numa_node}/cpulist").read_text().strip()
++            numa_prefix = ["taskset", "-c", node_cpus]
++            logger.warning("numactl cannot bind memory here: lmcache server on the CPUs of NUMA node %d", numa_node)
+         command = [
+-            "numactl",
+-            f"--cpunodebind={numa_node}",
+-            f"--membind={numa_node}",
++            *numa_prefix,
+             # the CLI of this actor's own interpreter (``lmcache`` console script = ``lmcache.cli.main:main``)
+             sys.executable,
+             "-m",
+@@ -147,6 +154,9 @@ class LMCacheSidecar:
+                 raise RuntimeError(f"lmcache server exited with {process.returncode}, see {self.log_path}")
+             matches = self.PIN_PATTERN.findall(self.log_path.read_bytes()[log_offset:])
+             if matches and matches[-1][0] == matches[-1][1]:
++                if not getattr(self, "numa_bound", True):  # no binding, so no placement check
++                    logger.info("lmcache server on port %d pinned %s MB (unbound)", self.port, matches[-1][1].decode())
++                    return
+                 numastat_output = subprocess.run(
+                     ["numastat", "-p", str(process.pid)], capture_output=True, text=True, check=True
+                 ).stdout

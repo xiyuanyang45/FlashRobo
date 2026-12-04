@@ -1,0 +1,178 @@
+Local patch to NVIDIA Model Optimizer (https://github.com/NVIDIA/Model-Optimizer, commit 4898c655, Apache License 2.0)
+used to calibrate FlashRobo-27B-NVFP4 on samples of up to 64k tokens. Distributed under the same license.
+Every change is behind an environment variable and is a no-op when the variable is unset:
+  MO_NO_GLOBAL_PAD=1          dataset_utils.py: tokenize each calibration sample on its own (batch size 1), unpadded;
+                              upstream pads all samples to the longest one of the set
+  MO_CPU_CAPTURE=1            layerwise_calib.py / model_calib.py: keep captured layer inputs in pinned host memory and
+                              move them to the layer's device when replayed
+  MO_LMHEAD_CHUNK=<n>         layerwise_calib.py: feed lm_head n positions at a time while calibrating it
+  MO_OUTSIDE_MAX_BATCHES=<n>  layerwise_calib.py: calibrate the quantizers outside the decoder layers on the first n batches
+Apply: cd <Model-Optimizer checkout at 4898c655> && git apply modelopt_4898c65_long_context.patch
+
+diff --git a/modelopt/torch/quantization/model_calib.py b/modelopt/torch/quantization/model_calib.py
+index 11a6e6f..d3c708f 100644
+--- a/modelopt/torch/quantization/model_calib.py
++++ b/modelopt/torch/quantization/model_calib.py
+@@ -36,6 +36,7 @@ from tqdm import tqdm
+ from modelopt.torch.models import list_all_possible
+ from modelopt.torch.opt.config import ModeloptBaseConfig
+ from modelopt.torch.opt.searcher import ForwardLoop
++import modelopt.torch.quantization.utils.layerwise_calib as _lw
+ from modelopt.torch.quantization.utils.layerwise_calib import (
+     LayerActivationCollector,
+     _CheckpointState,
+@@ -2552,6 +2553,8 @@ def layerwise_calibrate(
+ 
+             def _layer_forward_loop(m, _inputs=layer_inputs):
+                 for args, kwargs_input in _inputs:
++                    if _lw._CPU_CAPTURE:
++                        args, kwargs_input = _lw._move_to_device((args, kwargs_input), _lw._module_device(m))
+                     # Reset past_key_values to prevent the KV cache from
+                     # accumulating across multiple forward replays (e.g.
+                     # max_calibrate then Hessian collection in GPTQ).
+diff --git a/modelopt/torch/quantization/utils/layerwise_calib.py b/modelopt/torch/quantization/utils/layerwise_calib.py
+index 9fcf3a5..38d55fc 100644
+--- a/modelopt/torch/quantization/utils/layerwise_calib.py
++++ b/modelopt/torch/quantization/utils/layerwise_calib.py
+@@ -53,6 +53,36 @@ from modelopt.torch.utils.serialization import safe_load, safe_save
+ from .core_utils import has_accelerate_offload
+ 
+ 
++# --- local patch 12-01 (long-context calibration): keep captured layer inputs in pinned host RAM ---
++import os as _os
++_CPU_CAPTURE = _os.environ.get("MO_CPU_CAPTURE", "0") == "1"
++
++
++def _to_host(obj):
++    if isinstance(obj, torch.Tensor):
++        if obj.device.type == "cpu":
++            return obj
++        try:
++            t = torch.empty(obj.shape, dtype=obj.dtype, pin_memory=True)
++            t.copy_(obj)
++            return t
++        except RuntimeError:
++            return obj.cpu()
++    if isinstance(obj, dict):
++        return {k: _to_host(v) for k, v in obj.items()}
++    if isinstance(obj, (list, tuple)):
++        return type(obj)([_to_host(v) for v in obj])
++    return obj
++
++
++def _module_device(m):
++    for p in m.parameters():
++        if p.device.type != "meta":
++            return p.device
++    return torch.device("cuda")
++# --- end local patch ---
++
++
+ class _EarlyStopForwardError(Exception):
+     """Raised to halt the forward pass after capturing layer inputs."""
+ 
+@@ -172,6 +202,50 @@ class _OutsideQuantizerCalibrator:
+                 "can be transferred for every batch."
+             )
+ 
++        _nmax = int(_os.environ.get("MO_OUTSIDE_MAX_BATCHES", "0"))
++        if _nmax > 0:
++            _base_loop = self.forward_loop
++
++            def _limited_loop(m, _base_loop=_base_loop, _nmax=_nmax):
++                held = vars(m).get("forward")
++                orig = m.forward
++                cnt = [0]
++
++                def _fwd(*a, **k):
++                    cnt[0] += 1
++                    return orig(*a, **k) if cnt[0] <= _nmax else None
++
++                m.forward = _fwd
++                # local patch 12-01 b: a 64k-token sample makes a [64k, 248k] logits tensor (32 GB) -> feed lm_head in chunks
++                # (its quantizers / hooks see every position), return only the last position's logits (unused by calibration)
++                lm = getattr(m, "lm_head", None)
++                _chunk = int(_os.environ.get("MO_LMHEAD_CHUNK", "0"))
++                held_lm = vars(lm).get("forward") if lm is not None else None
++                if lm is not None and _chunk > 0:
++                    orig_lm = lm.forward
++
++                    def _lm(x, *a, **k):
++                        n = x.shape[-2]
++                        for s0 in range(0, max(0, n - 1), _chunk):
++                            orig_lm(x[..., s0:min(s0 + _chunk, n - 1), :], *a, **k)
++                        return orig_lm(x[..., n - 1:, :], *a, **k)
++
++                    lm.forward = _lm
++                try:
++                    _base_loop(m)
++                finally:
++                    if held is None:
++                        del m.forward
++                    else:
++                        m.forward = held
++                    if lm is not None and _chunk > 0:
++                        if held_lm is None:
++                            del lm.forward
++                        else:
++                            lm.forward = held_lm
++
++            self.forward_loop = _limited_loop
++            warn_rank_0(f"[local patch] outside-layer quantizers calibrated on the first {_nmax} batches")
+         with _hide_modules_from_traversal(self.transformer_layer_slots):
+             if self.qdq_from_prev:
+                 self.calib_func(self.model, self.forward_loop, **self.calib_kwargs)
+@@ -325,12 +399,14 @@ class LayerActivationCollector:
+                     f"Layer {info.name} is in 'run' mode but has no cached inputs to replay."
+                 )
+                 real_args, real_kwargs = info.cached_inputs.popleft()
++                if _CPU_CAPTURE:
++                    real_args, real_kwargs = _move_to_device((real_args, real_kwargs), _module_device(self))
+                 output = self._original_forward(*real_args, **real_kwargs)
+                 info.output_meta = LayerActivationCollector._extract_output_meta(output)
+                 return output
+ 
+             if info.mode == "capture":
+-                info.collected_inputs.append((args, kwargs))
++                info.collected_inputs.append(_to_host((args, kwargs)) if _CPU_CAPTURE else (args, kwargs))
+                 raise _EarlyStopForwardError()
+ 
+             return self._original_forward(*args, **kwargs)
+@@ -624,6 +700,8 @@ def _capture_layer_inputs(
+         info.mode = "original"
+     (inputs,) = info.collected_inputs
+     info.collected_inputs = []
++    if _CPU_CAPTURE:
++        inputs = _move_to_device(inputs, device)
+     return inputs
+ 
+ 
+diff --git a/modelopt/torch/utils/dataset_utils.py b/modelopt/torch/utils/dataset_utils.py
+index 738f9ca..3345e46 100644
+--- a/modelopt/torch/utils/dataset_utils.py
++++ b/modelopt/torch/utils/dataset_utils.py
+@@ -884,6 +884,24 @@ def get_dataset_dataloader(
+             sampler_kwargs=sampler_kwargs,
+         )
+ 
++    if __import__("os").environ.get("MO_NO_GLOBAL_PAD", "0") == "1" and batch_size == 1 and not include_labels:
++        # --- local patch 12-01 (long-context calibration): tokenize every sample on its own. Upstream pads ALL samples to the
++        # longest one of the whole set (64k) -> 2k windows became 64k rows (8x compute) with an explicit 4D mask. No padding ->
++        # no attention_mask needed (pure causal; HF then uses the flash/causal path and the GDN layers see no padding).
++        _rows = [tokenizer(t, return_tensors="pt", truncation=True, max_length=max_sample_length)["input_ids"][0] for t in all_samples]
++        if device:
++            _rows = [r.to(device) for r in _rows]
++
++        class _RowDataset(torch.utils.data.Dataset):
++            def __len__(self):
++                return len(_rows)
++
++            def __getitem__(self, i):
++                return {"input_ids": _rows[i]}
++
++        print(f"[local patch] {len(_rows)} calibration rows, unpadded, {sum(len(r) for r in _rows)} tokens, longest {max(len(r) for r in _rows)}")
++        return get_dataloader_from_dataset(_RowDataset(), batch_size=1, distributed=distributed, sampler_kwargs=sampler_kwargs)
++
+     batch_encoded = tokenizer(
+         all_samples,
+         return_tensors="pt",

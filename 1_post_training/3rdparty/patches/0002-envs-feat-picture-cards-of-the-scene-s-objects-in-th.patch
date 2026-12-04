@@ -1,0 +1,245 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FlashRobo <flashrobo@localhost>
+Date: Mon, 17 Sep 2001 00:00:00 +0000
+Subject: [PATCH 2/3] [envs] feat: picture cards of the scene's objects in the
+ first prompt (PEAR_ASSET_HINTS=cards)
+
+Why: the released FlashRobo-27B was trained and evaluated with this prompt. The first user turn adds one
+small card per scene object: LIBERO / LIBERO-Pro show how the fixed camera sees it and how it looks from
+straight above (as the wrist camera will see it); RoboDojo shows it cut from the head camera's first frame.
+The code is pear/envs/asset_cards.py and prompt_hints.py (copied in by checkout_pear.sh). The hooks of
+pear/envs/prompt_manual.py (PEAR_MANUAL, a text cheat-sheet we tried and did not use) are kept so the
+prompt code is the one the checkpoint was trained with; unset, they add nothing.
+Without PEAR_ASSET_HINTS every prompt is PEAR's own.
+---
+ pear/envs/libero/env.py     | 18 +++++++++++++++++-
+ pear/envs/libero_pro/env.py | 20 +++++++++++++++++++-
+ pear/envs/robodojo/env.py   | 13 ++++++++++++-
+ pear/envs/tool.py           |  5 +++++
+ 4 files changed, 53 insertions(+), 3 deletions(-)
+
+diff --git a/pear/envs/libero/env.py b/pear/envs/libero/env.py
+index e344188..4147098 100644
+--- a/pear/envs/libero/env.py
++++ b/pear/envs/libero/env.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: the picture-card prompt (PEAR_ASSET_HINTS=cards).
+ from __future__ import annotations
+ 
+ # NVIDIA GL shader cache path, set before libGL loads (before mujoco / OpenGL / robosuite / libero are imported): the
+@@ -22,6 +23,7 @@ from pear.envs.libero.controller import MotionController
+ from pear.sim.env import StatelessEnv
+ from pear.sim.process import SimulatorProcess
+ from pear.sim.schemas import EnvResult, ServerContext
++from pear.envs import prompt_hints, prompt_manual
+ 
+ # LIBERO, robosuite and mujoco are imported inside the methods: they exist only in the simulator's Python (the verl side
+ # imports it for setup_env and CAMERAS), and mujoco and robosuite only after _bind_rendering chose the GL device
+@@ -69,7 +71,7 @@ class LiberoEnv(StatelessEnv):
+     # LIBERO benchmark object per suite (instruction, bddl file, init states), process-wide
+     _benchmark_by_suite: dict[str, Any] = {}
+ 
+-    def __init__(self, suite: str, task_id: int, trial_id: int) -> None:
++    def __init__(self, suite: str, task_id: int, trial_id: int, prompt_arm: str = "") -> None:
+         if suite not in self.MAX_STEP_N_BY_SUITE:
+             raise ValueError(f"unknown suite {suite!r}; known: {sorted(self.MAX_STEP_N_BY_SUITE)}")
+         assert 0 <= int(trial_id) < self.TRIALS_PER_TASK, (
+@@ -79,6 +81,7 @@ class LiberoEnv(StatelessEnv):
+         self.suite = suite
+         self.task_id = int(task_id)
+         self.trial_id = int(trial_id)
++        self.prompt_arm = str(prompt_arm)  # a prompt experiment's arm of this episode (prompt_manual; '': none)
+ 
+         self.scene: Any = None  # the OffScreenRenderEnv of the current call
+         self._render_cache: dict[tuple, Any] = {}
+@@ -128,6 +131,11 @@ class LiberoEnv(StatelessEnv):
+     def task_name(cls, env_args: dict[str, Any]) -> str:
+         return f"{env_args['suite']}/task_{env_args['task_id']}"
+ 
++    @classmethod
++    def environment_prompt(cls, result: EnvResult) -> str:
++        # the family's facts, then those PEAR_ASSET_HINTS / PEAR_MANUAL ask for (none by default)
++        return cls.ENVIRONMENT_PROMPT + prompt_hints.environment_lines(result) + prompt_manual.manual_text(cls, result)
++
+     def rollout(self, history: list[list[float]], action: dict[str, Any] | None) -> EnvResult:
+         """Replays ``history`` (native actions) unrendered from the episode's initial state and carries out ``action``
+         (None: the initial observation) within the suite's step budget."""
+@@ -138,6 +146,8 @@ class LiberoEnv(StatelessEnv):
+ 
+         try:
+             observation = self._open_scene()
++            # PEAR_MANUAL's per-turn facts (nothing by default): the table's height, the state before the action
++            manual_surface, manual_before = prompt_manual.surface_height(self, observation), None
+ 
+             for native_action in history:  # as executed: no discretization of the gripper (0 holds it)
+                 observation = self._step(native_action)
+@@ -147,6 +157,7 @@ class LiberoEnv(StatelessEnv):
+             outcome = None
+             done = len(history) >= max_step_n  # nothing left to execute: the budget is already spent
+             if action is not None and not done:
++                manual_before = prompt_manual.before_action(self, observation)
+                 with self._no_render():  # the controller steps the scene and reads only proprioception
+                     observation, actions, rewards, done, outcome = MotionController(
+                         self.scene, observation, action
+@@ -179,6 +190,11 @@ class LiberoEnv(StatelessEnv):
+                     )
+                     for camera in self.CAMERAS
+                 ]
++                result.update(
++                    prompt_manual.turn_facts(self, observation, manual_surface, manual_before, action, outcome)
++                )
++                if action is None and not len(history):  # the first observation: the picture cards, when asked
++                    result.update(prompt_hints.first_observation_extras(self, observation))
+         finally:
+             self._close_scene()  # drop the EGL renderer and the MuJoCo scene: idle episodes hold no memory
+ 
+diff --git a/pear/envs/libero_pro/env.py b/pear/envs/libero_pro/env.py
+index dbfa36a..e2f93a8 100644
+--- a/pear/envs/libero_pro/env.py
++++ b/pear/envs/libero_pro/env.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: the picture-card prompt (PEAR_ASSET_HINTS=cards).
+ from __future__ import annotations
+ 
+ # NVIDIA GL shader cache path, set before libGL loads (before mujoco / OpenGL / robosuite / libero are imported): the
+@@ -22,6 +23,7 @@ from pear.envs.libero_pro.controller import MotionController
+ from pear.sim.env import StatelessEnv
+ from pear.sim.process import SimulatorProcess
+ from pear.sim.schemas import EnvResult, ServerContext
++from pear.envs import prompt_hints, prompt_manual
+ 
+ # LIBERO-PRO, robosuite and mujoco are imported inside the methods: they exist only in the simulator's Python (the verl
+ # side imports it for setup_env and CAMERAS), and mujoco and robosuite only after _bind_rendering chose the GL device
+@@ -74,7 +76,9 @@ class LiberoProEnv(StatelessEnv):
+     # benchmark object per name (instruction, bddl file, init states), process-wide
+     _benchmark_by_name: dict[str, Any] = {}
+ 
+-    def __init__(self, suite: str, perturbation: str, task_id: int, trial_id: int) -> None:
++    def __init__(
++        self, suite: str, perturbation: str, task_id: int, trial_id: int, prompt_arm: str = ""
++    ) -> None:
+         if suite not in self.MAX_STEP_N_BY_SUITE:
+             raise ValueError(f"unknown suite {suite!r}; known: {sorted(self.MAX_STEP_N_BY_SUITE)}")
+         if perturbation not in self.PERTURBATIONS:
+@@ -88,6 +92,7 @@ class LiberoProEnv(StatelessEnv):
+         self.benchmark_name = suite if perturbation == "none" else f"{suite}_{perturbation}"  # the task's benchmark
+         self.task_id = int(task_id)
+         self.trial_id = int(trial_id)
++        self.prompt_arm = str(prompt_arm)  # a prompt experiment's arm of this episode (prompt_manual; '': none)
+ 
+         self.scene: Any = None  # the OffScreenRenderEnv of the current call
+         self._render_cache: dict[tuple, Any] = {}
+@@ -138,6 +143,11 @@ class LiberoProEnv(StatelessEnv):
+         # a task under one perturbation
+         return f"{env_args['suite']}/task_{env_args['task_id']}/{env_args['perturbation']}"
+ 
++    @classmethod
++    def environment_prompt(cls, result: EnvResult) -> str:
++        # the family's facts, then those PEAR_ASSET_HINTS / PEAR_MANUAL ask for (none by default)
++        return cls.ENVIRONMENT_PROMPT + prompt_hints.environment_lines(result) + prompt_manual.manual_text(cls, result)
++
+     def rollout(self, history: list[list[float]], action: dict[str, Any] | None) -> EnvResult:
+         """Replays ``history`` (native actions) unrendered from the episode's initial state and carries out ``action``
+         (None: the initial observation) within the suite's step budget."""
+@@ -148,6 +158,8 @@ class LiberoProEnv(StatelessEnv):
+ 
+         try:
+             observation = self._open_scene()
++            # PEAR_MANUAL's per-turn facts (nothing by default): the table's height, the state before the action
++            manual_surface, manual_before = prompt_manual.surface_height(self, observation), None
+ 
+             for native_action in history:  # as executed: no discretization of the gripper (0 holds it)
+                 observation = self._step(native_action)
+@@ -157,6 +169,7 @@ class LiberoProEnv(StatelessEnv):
+             outcome = None
+             done = len(history) >= max_step_n  # nothing left to execute: the budget is already spent
+             if action is not None and not done:
++                manual_before = prompt_manual.before_action(self, observation)
+                 with self._no_render():  # the controller steps the scene and reads only proprioception
+                     observation, actions, rewards, done, outcome = MotionController(
+                         self.scene, observation, action
+@@ -187,6 +200,11 @@ class LiberoProEnv(StatelessEnv):
+                     )
+                     for camera in self.CAMERAS
+                 ]
++                result.update(
++                    prompt_manual.turn_facts(self, observation, manual_surface, manual_before, action, outcome)
++                )
++                if action is None and not len(history):  # the first observation: the picture cards, when asked
++                    result.update(prompt_hints.first_observation_extras(self, observation))
+         finally:
+             self._close_scene()  # drop the EGL renderer and the MuJoCo scene: idle episodes hold no memory
+ 
+diff --git a/pear/envs/robodojo/env.py b/pear/envs/robodojo/env.py
+index 72dbd93..cbe1606 100644
+--- a/pear/envs/robodojo/env.py
++++ b/pear/envs/robodojo/env.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: the picture-card prompt (PEAR_ASSET_HINTS=cards).
+ from __future__ import annotations
+ 
+ import os
+@@ -7,6 +8,7 @@ from contextlib import contextmanager
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any
+ 
++from pear.envs import prompt_hints, prompt_manual
+ from pear.envs.robodojo.controller import MotionController
+ from pear.envs.robodojo.kit_runtime import KitRuntime
+ from pear.sim.env import EpisodeLost, StatefulEnv
+@@ -79,6 +81,11 @@ class RoboDojoEnv(StatefulEnv):
+             cls.app = app
+             yield
+ 
++    @classmethod
++    def environment_prompt(cls, result: EnvResult) -> str:
++        # the family's facts, then the manual PEAR_MANUAL asks for (nothing by default)
++        return cls.ENVIRONMENT_PROMPT + prompt_manual.manual_text(cls, result)
++
+     @classmethod
+     def task_name(cls, env_args: dict[str, Any]) -> str:
+         return env_args["task_name"]
+@@ -116,7 +123,11 @@ class RoboDojoEnv(StatefulEnv):
+         self.observation = self._observe()
+         self.controller = MotionController(self.env, self.observation)
+ 
+-        return self._result(None, None)
++        result = self._result(None, None)
++        # the scene's objects for the first prompt, as PEAR_ASSET_HINTS asks (nothing by default)
++        result.update(prompt_hints.robodojo_first_observation_extras(self.env, self.observation))
++
++        return result
+ 
+     def step(self, action: dict[str, dict[str, float]]) -> EnvResult:
+         """Carries out the model's ``action`` (the parts' quantity changes) in the episode and returns its result."""
+diff --git a/pear/envs/tool.py b/pear/envs/tool.py
+index 9ec2691..3f05e52 100644
+--- a/pear/envs/tool.py
++++ b/pear/envs/tool.py
+@@ -1,3 +1,4 @@
++# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: the picture-card prompt (PEAR_ASSET_HINTS=cards).
+ from __future__ import annotations
+ 
+ import json
+@@ -11,6 +12,7 @@ from omegaconf import OmegaConf
+ 
+ from pear.agent_loop.episode import Episode
+ from pear.agent_loop.protocol import JsonBlockProtocol
++from pear.envs import prompt_hints, prompt_manual
+ from pear.sim.env import BaseEnv
+ from pear.sim.schemas import EnvResult
+ from pear.utils.file_utils import append_line
+@@ -118,10 +120,13 @@ class EnvironmentTool(BaseTool):
+             return None
+ 
+         text = JsonBlockProtocol.turn_text(result["state"], self.REMINDER)
++        text = prompt_manual.turn_text(text, result)  # PEAR_MANUAL's lines computed from the state (none by default)
+         blocks: list[dict[str, Any]] = [{"type": "text", "text": text}]
+ 
+         for name, image in zip(self.env_class.CAMERAS, result["images"]):
+             blocks.append({"type": "text", "text": f"[{name}]"})
+             blocks.append({"type": "image", "image": image})
+ 
++        blocks += prompt_hints.asset_blocks(result)  # the picture cards of the first observation, when asked
++
+         return blocks

@@ -1,0 +1,1826 @@
+FlashRobo: tensor-parallel-2 extension of PEAR's open-source decode megakernel, part 2 of 5.
+Base: https://github.com/mit-han-lab/pear at commit b8dbee6 (Apache License 2.0). These patches modify PEAR's files
+and add new ones; they are distributed under the same license (see ../LICENSE and ../NOTICE).
+Topic: Python schedule builder and host side. Per-rank schedule shapes (tp_shapes.py), FIN receive-slot layout,
+DecodeStep(tp, rank, arena), per-rank runner with a launch counter (step_seq), PeerArena peer memory (peer.py),
+replicated draft / LM head / embedding (tp2.py, draft/), GPU-backend gates that admit tensor parallel 2.
+Apply in order with ../checkout_pear.sh (git apply; text above the first "diff --git" line is ignored).
+
+diff --git a/pear/models/qwen3_5/deploy/blackwell/common/gdn.py b/pear/models/qwen3_5/deploy/blackwell/common/gdn.py
+index 5c65539..aab198a 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/common/gdn.py
++++ b/pear/models/qwen3_5/deploy/blackwell/common/gdn.py
+@@ -88,7 +88,7 @@ class DeployGDNAttention(QwenGatedDeltaNetAttention):
+             b=b,
+             A_log=self.A_log,
+             dt_bias=self.dt_bias,
+-            num_k_heads=self.num_k_heads,
++            num_k_heads=self.num_k_heads // self.tp_size,  # (vLLM's layer: the model's heads; a rank's at TP2)
+             head_k_dim=self.head_k_dim,
+             head_v_dim=self.head_v_dim,
+             apply_l2norm=True,
+@@ -145,19 +145,21 @@ class DeployGDNAttention(QwenGatedDeltaNetAttention):
+ 
+     def warm(self, activations: torch.Tensor) -> None:
+         """Compile FlashInfer's state_indices variant of its kernel (a CuTe DSL JIT per process) in vLLM's warm-up."""
++        # the rank's heads (vLLM's layer holds the model's counts: TP2 halves them)
++        num_k_heads, num_v_heads = self.num_k_heads // self.tp_size, self.num_v_heads // self.tp_size
+         q = torch.zeros(
+-            self.WARM_TOKENS, self.num_k_heads, self.head_k_dim, dtype=activations.dtype, device=activations.device
++            self.WARM_TOKENS, num_k_heads, self.head_k_dim, dtype=activations.dtype, device=activations.device
+         )
+         v = torch.zeros(
+-            self.WARM_TOKENS, self.num_v_heads, self.head_v_dim, dtype=activations.dtype, device=activations.device
++            self.WARM_TOKENS, num_v_heads, self.head_v_dim, dtype=activations.dtype, device=activations.device
+         )
+-        g = torch.ones(self.WARM_TOKENS, self.num_v_heads, dtype=torch.float32, device=activations.device)
++        g = torch.ones(self.WARM_TOKENS, num_v_heads, dtype=torch.float32, device=activations.device)
+ 
+         # a pool of two rows of the layer's state dtype, the warm-up's sequence on row 1: vLLM's profile run has not
+         # allocated the layer's state pool yet
+         pool = torch.zeros(
+             2,
+-            self.num_v_heads,
++            num_v_heads,
+             self.head_v_dim,
+             self.head_k_dim,
+             dtype=self.get_state_dtype()[1],
+@@ -184,12 +186,13 @@ class DeployGDNAttention(QwenGatedDeltaNetAttention):
+     def prefill_weights(self) -> tuple[int, torch.Tensor, torch.Tensor]:
+         """The qkv channels, the conv weight [channels, width] and the norm weight repeated per head."""
+         conv_weight = self.conv1d.weight
+-        qkv_size = self.key_dim * 2 + self.value_dim
++        # the rank's channels and heads, as vLLM's _forward_core_fused_norm_packed (TP2: half the model's)
++        qkv_size = (self.key_dim * 2 + self.value_dim) // self.tp_size
+ 
+         return (
+             qkv_size,
+             conv_weight.view(conv_weight.size(0), conv_weight.size(2)),
+-            self.norm.weight.repeat(self.num_v_heads),
++            self.norm.weight.repeat(self.num_v_heads // self.tp_size),
+         )
+ 
+ 
+diff --git a/pear/models/qwen3_5/deploy/blackwell/gpu_backend.py b/pear/models/qwen3_5/deploy/blackwell/gpu_backend.py
+index ab52a9f..25c9716 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/gpu_backend.py
++++ b/pear/models/qwen3_5/deploy/blackwell/gpu_backend.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import os
+ from typing import TYPE_CHECKING, ClassVar
+ 
+ import torch
+@@ -19,6 +20,7 @@ from pear.models.qwen3_5.deploy.blackwell.common.rope import RopeStaging
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.extension import BlackwellNvfp4DraftExtension
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.speculator import ProposalLaunch as Nvfp4ProposalLaunch
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.runner import DecodeLaunch as Nvfp4DecodeLaunch
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp2 import TP_ENV, TensorParallel
+ from pear.models.qwen3_5.deploy.gpu_backend import DeployGpuBackend, Nvfp4CheckpointMixin
+ from pear.models.qwen3_5.gpu_generation import GpuGeneration
+ 
+@@ -55,11 +57,48 @@ class BlackwellDeployGpuBackend(DeployGpuBackend):
+ 
+ 
+ class BlackwellNvfp4DeployGpuBackend(Nvfp4CheckpointMixin, BlackwellDeployGpuBackend):
+-    """The megakernel of ModelOpt's NVFP4 / FP8 export (blackwell/nvfp4/)."""
++    """The megakernel of ModelOpt's NVFP4 / FP8 export (blackwell/nvfp4/), on one GPU or on two in tensor parallel
++    (TP2: the megakernel's TP2 build on each rank's shards, its FIN boundaries summed across the two GPUs:
++    nvfp4/tp2.py)."""
+ 
+     draft_extension = BlackwellNvfp4DraftExtension
+     decode_launch = Nvfp4DecodeLaunch
+     proposal_launch = Nvfp4ProposalLaunch
++    other_tensor_parallel_sizes = (TensorParallel.TP2,)
++    # TP2: the ranks map each other's memory (CUDA IPC), which vLLM's multiprocessing executor keeps on one machine
++    TP2_EXECUTOR = "mp"
++
++    @classmethod
++    def can_implement(cls, vllm_config: VllmConfig) -> tuple[bool, str | None]:
++        is_implementable, reason = super().can_implement(vllm_config)
++        if not is_implementable:
++            return is_implementable, reason
++
++        # the build of the kernels and the schedule's shapes follow PEAR_TP, which the engine's processes inherit from
++        # the server (gpu/b300_tp2.yaml env), so it agrees with the engine's tensor parallelism
++        parallel_config = vllm_config.parallel_config
++        tp = parallel_config.tensor_parallel_size
++        env_tp = int(os.environ.get(TP_ENV) or 1)
++        if env_tp != tp:
++            return False, f"its build follows {TP_ENV}={env_tp}, the engine's tensor parallelism is {tp}"
++        if tp == TensorParallel.TP2:
++            if parallel_config.pipeline_parallel_size != 1 or parallel_config.data_parallel_size != 1:
++                return False, "its TP2 launches take the engine's two ranks alone (no pipeline or data parallelism)"
++            if parallel_config.distributed_executor_backend != cls.TP2_EXECUTOR:
++                return (
++                    False,
++                    f"its TP2 ranks map each other's memory: vLLM's {cls.TP2_EXECUTOR} executor, "
++                    f"not {parallel_config.distributed_executor_backend}",
++                )
++
++        return True, None
++
++    @classmethod
++    def install(cls, vllm_config: VllmConfig) -> None:
++        super().install(vllm_config)
++        # TP2: the draft's KV caches of all its heads on each rank (the kernels run the whole draft on both)
++        if vllm_config.parallel_config.tensor_parallel_size == TensorParallel.TP2:
++            cls.proposal_launch.install_tp2()
+ 
+ 
+ class BlackwellBf16DeployGpuBackend(BlackwellDeployGpuBackend):
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/proposal.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/proposal.py
+index 576f606..419391b 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/proposal.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/proposal.py
+@@ -15,6 +15,7 @@ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.schedule import (
+     Resid,
+ )
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.weights import DraftWeights
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.grid import launch_sms
+ 
+ HID, INTER, NQH, NKVH, HDIM = 5120, 17408, 32, 8, 128  # the DFlash 2 head's sizes (csrc dk_layout.cuh)
+ NSTEP, TOPK, RANK = QB - 1, 16, 256  # drafts per proposal at most, candidates per position, the selector's rank
+@@ -64,11 +65,11 @@ class DraftProposal:
+             assert tuple(cache.shape[1:]) == (NKVH, kv_block, 2 * HDIM)
+ 
+         self.weights, self.device, self.nstep = weights, device, nstep
+-        self.num_sms = torch.cuda.get_device_properties(device).multi_processor_count
++        self.num_sms = launch_sms(device)  # (PEAR_NSM: fewer CTAs than SMs, grid.py)
+         self.n_layers = len(weights.layers)
+         # (the attention: one item per SM, a KV head's keys split over n_splits)
+         self.n_splits = self.num_sms // NKVH
+-        window_left = window - 1
++        window_left = min(window - 1, self.n_splits * ATT_MAXK - QB)  # B300 (148 SMs, PEAR_NSM 144: 18 splits x 112 keys): a 2048 window needs 152 SMs
+         assert self.n_splits <= ATT_MAX_SPLITS and math.ceil((window_left + QB) / self.n_splits) <= ATT_MAXK
+ 
+         self.fp4_weights = weights.quantized()  # the projections in NVFP4
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/speculator.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/speculator.py
+index 9243d6b..c992df4 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/speculator.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/speculator.py
+@@ -1,29 +1,118 @@
+ from __future__ import annotations
+ 
++import dataclasses
+ from typing import TYPE_CHECKING
+ 
+ import torch
++import torch.nn.functional as F
++from vllm import _custom_ops as ops
+ from vllm.config import get_layers_from_vllm_config
+ from vllm.model_executor.layers.attention_layer_base import AttentionLayerBase
++from vllm.model_executor.models.qwen3_dflash import DFlashQwen3Model
++from vllm.v1.kv_cache_interface import SlidingWindowSpec
+ from vllm.v1.worker import gpu_worker
++from vllm.v1.worker.gpu.spec_decode.dflash.speculator import DFlashSpeculator
+ from vllm.v1.worker.gpu.spec_decode.dflash2.speculator import DFlash2Speculator
+ 
+-from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.proposal import DraftProposal
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.proposal import HDIM, NKVH, NQH, DraftProposal
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.schedule import ARGS_WORDS, ArgBlocks
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.weights import DraftWeights
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.step import RING
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp2 import ReplicatedTarget, TensorParallel
+ 
+ if TYPE_CHECKING:  # annotations only
+     from vllm.v1.worker.gpu.input_batch import InputBatch
+     from vllm.v1.worker.gpu.model_runner import GPUModelRunner
+ 
+ 
++class FullHeadDraftKv:
++    """TP2: the draft's KV caches with all its KV heads on each rank, in vLLM's own allocation, since the kernels run
++    the whole draft on both ranks (TP2_CONTRACT.md "REPLICATED").
++
++    vLLM's TP2 draft holds 4 of the 8 KV heads per rank (QKVParallelLinear: rank r the r-th 4), and a KV cache of
++    those. install_tp2 has each draft attention layer report its spec with all 8 heads instead: twice the bytes per
++    token, so vLLM's unify of the page sizes picks the draft group half the target's block (e.g. 416 tokens at the
++    target's 832), the same page and the same memory as before, and allocates [blocks][8][block][k | v] per layer.
++    The kernels address that whole tensor, as at TP1; vLLM's own TP2 draft paths (FlashAttention, its context K / V
++    writes) get the view of the rank's 4 heads in its place (strided: the block stride spans 8 heads), so they read
++    what the kernels write. vLLM's context K / V writes (precompute_and_store_context_kv, of the prompt's tokens)
++    reach only those 4 heads: store() writes all 8 after them, from the full 4-bit draft (the kernels' weights) on
++    the replicated context, the same values on both ranks (one GEMM of the same inputs). The prefix cache keeps the
++    blocks' K / V of all 8 heads: vLLM's own block ids address them."""
++
++    def __init__(
++        self, caches: list[torch.Tensor], layers: list[torch.nn.Module], kv_weight: torch.Tensor, tp: TensorParallel
++    ) -> None:
++        # caches: the layers' full tensors [blocks][NKVH][block][2 * HDIM]; kv_weight: the layers' k | v rows of the
++        # 4-bit qkv in vLLM's layout [layers * 2 * NKVH * HDIM, HID] (vLLM's _fused_kv_weight at TP1)
++        heads = NKVH // tp.size
++        self.caches, self.kv_weight = caches, kv_weight
++        for layer, cache in zip(layers, caches):
++            layer.kv_cache = cache[:, tp.rank * heads : (tp.rank + 1) * heads]
++
++    @classmethod
++    def spec_of(cls, attention: torch.nn.Module, total_kv_heads: int):
++        """vLLM's get_kv_cache_spec of the draft attention layer, with all its KV heads."""
++        vllm_spec = attention.get_kv_cache_spec
++
++        def get_kv_cache_spec(vllm_config):
++            spec = vllm_spec(vllm_config)
++            # the smallest kernel block, which unify scales to the shared page (attention.py get_kv_cache_spec)
++            assert isinstance(spec, SlidingWindowSpec) and spec.page_size_padded is None, (
++                f"TP2: a draft layer's sliding-window KV cache without padded pages, not {spec}"
++            )
++            return dataclasses.replace(spec, num_kv_heads=total_kv_heads)
++
++        return get_kv_cache_spec
++
++    def store(
++        self,
++        model: DFlashQwen3Model,
++        context_states: torch.Tensor,
++        context_positions: torch.Tensor,
++        context_slot_mapping: torch.Tensor | list[torch.Tensor | None],
++    ) -> None:
++        """All heads' K / V of the context tokens into the full caches: vLLM's precompute_and_store_context_kv
++        (qwen3_dflash.py) of the whole draft (its fused GEMM, K norm and RoPE ops, its cache writes)."""
++        num_ctx, num_layers, kv_size = context_states.shape[0], len(self.caches), NKVH * HDIM
++        normed_context_states = torch.empty_like(context_states)
++        ops.rms_norm(normed_context_states, context_states, model._hidden_norm_weight, model._rms_norm_eps)
++        all_kv = (
++            F.linear(normed_context_states, self.kv_weight)
++            .view(num_ctx, num_layers, 2, NKVH, HDIM)
++            .permute(2, 1, 0, 3, 4)
++            .contiguous()
++        )
++        all_k, all_v = all_kv[0], all_kv[1]
++        all_k_normed = torch.empty_like(all_k)
++        ops.rms_norm(all_k_normed, all_k, model._k_norm_weights, model._rms_norm_eps)
++        all_k_flat = all_k_normed.view(num_layers * num_ctx, kv_size)
++        cos_sin_cache = model._rope_cos_sin_cache
++        if cos_sin_cache.dtype != all_k_flat.dtype:
++            cos_sin_cache = cos_sin_cache.to(dtype=all_k_flat.dtype)
++        ops.rotary_embedding(
++            context_positions.repeat(num_layers),
++            all_k_flat,
++            None,
++            model._rope_head_size,
++            cos_sin_cache,
++            model._rope_is_neox,
++        )
++
++        all_k_final = all_k_flat.view(num_layers, num_ctx, NKVH, HDIM)
++        per_layer = isinstance(context_slot_mapping, (list, tuple))
++        for i, attention in enumerate(model._attn_layers):
++            slot_mapping = context_slot_mapping[i] if per_layer else context_slot_mapping
++            if slot_mapping is not None:
++                attention.impl.do_kv_cache_update(attention, all_k_final[i], all_v[i], self.caches[i], slot_mapping)
++
++
+ class ProposalLaunch:
+     """vLLM's DFlash 2 speculator patched to run a single request's verify-step proposal as one launch of the draft
+     megakernel (DraftProposal), every other proposal (prefill chunks, dummy runs, batches) as vLLM's."""
+ 
+-    # One speculator per process (tensor parallel 1): its proposal, built once the draft's KV caches exist, and its own
+-    # launch's StepArgs block with the key of the tensors the block points to
++    # One speculator per process (one per rank at TP2): its proposal, built once the draft's KV caches exist, and its
++    # own launch's StepArgs block with the key of the tensors the block points to
+     proposal: DraftProposal | None = None
+     step_args: torch.Tensor | None = None
+     step_args_key: tuple | None = None
+@@ -34,6 +123,9 @@ class ProposalLaunch:
+     hosted_keys: list[tuple | None] = [None] * RING
+     hosted_ptrs: list[int] = [0] * RING
+     is_fused: bool = False
++    # TP2 (install_tp2): the whole draft on each rank, its KV caches of all heads
++    is_tp2: bool = False
++    full_head_kv: FullHeadDraftKv | None = None
+ 
+     @classmethod
+     def install(cls) -> None:
+@@ -104,11 +196,38 @@ class ProposalLaunch:
+         gpu_worker.Worker.initialize_from_config = initialize_from_config
+         DFlash2Speculator.propose = propose
+ 
++    @classmethod
++    def install_tp2(cls) -> None:
++        """TP2: patch vLLM's DFlash draft loading (its attention layers' KV cache specs of all heads) and its context
++        K / V writes (all heads into the full caches): FullHeadDraftKv."""
++        vllm_load_draft_model = DFlashSpeculator.load_draft_model
++        vllm_precompute = DFlashQwen3Model.precompute_and_store_context_kv
++        cls.is_tp2 = True
++
++        def load_draft_model(self, target_model, target_attn_layer_names):
++            draft_model = vllm_load_draft_model(self, target_model, target_attn_layer_names)
++            for layer in draft_model.model.layers:  # before the worker gathers the KV cache specs
++                attention = layer.self_attn
++                attention.attn.get_kv_cache_spec = FullHeadDraftKv.spec_of(attention.attn, attention.total_num_kv_heads)
++
++            return draft_model
++
++        def precompute_and_store_context_kv(self, context_states, context_positions, context_slot_mapping=None):
++            vllm_precompute(self, context_states, context_positions, context_slot_mapping)
++            if cls.full_head_kv is not None and context_slot_mapping is not None:
++                cls.full_head_kv.store(self, context_states, context_positions, context_slot_mapping)
++
++        DFlashSpeculator.load_draft_model = load_draft_model
++        DFlashQwen3Model.precompute_and_store_context_kv = precompute_and_store_context_kv
++
+     @classmethod
+     def ensure(cls, runner: GPUModelRunner) -> DraftProposal | None:
+         """The process's proposal over the runner's speculator (built once its KV caches exist), or None."""
+         if cls.proposal is None and isinstance(runner.speculator, DFlash2Speculator):
+-            cls.proposal = cls.build(runner.speculator, runner.model)
++            if cls.is_tp2:
++                cls.proposal = cls.build_tp2(runner.speculator, runner.model, TensorParallel.of_worker())
++            else:
++                cls.proposal = cls.build(runner.speculator, runner.model)
+             cls.hosted_blocks = torch.zeros(RING, ARGS_WORDS, dtype=torch.int64, device=runner.speculator.device)
+ 
+         return cls.proposal
+@@ -138,6 +257,46 @@ class ProposalLaunch:
+ 
+         return proposal
+ 
++    @classmethod
++    def build_tp2(
++        cls, speculator: DFlash2Speculator, target_model: torch.nn.Module, tp: TensorParallel
++    ) -> DraftProposal:
++        """TP2: build's proposal of the whole draft on this rank (the same on both: every input replicated): the
++        draft's projections all-gathered from vLLM's shards, the target's full embedding and LM head, the draft's KV
++        caches of all heads (FullHeadDraftKv); vLLM's sharded draft gets this rank's shards of the 4-bit weights."""
++        layers = get_layers_from_vllm_config(speculator.vllm_config, AttentionLayerBase)
++        names = speculator.model.get_draft_kv_cache_layer_names()
++        caches = [layers[name].kv_cache for name in names]  # [blocks][NKVH][block][k | v]: install_tp2's specs
++        kv_cache_spec = speculator.kv_cache_config.kv_cache_groups[speculator.draft_kv_cache_group_id].kv_cache_spec
++        assert kv_cache_spec.num_kv_heads == NKVH, "TP2: the draft's KV caches of all heads (install_tp2)"
++        target = ReplicatedTarget.ensure(target_model.get_language_model(), tp)
++        weights = DraftWeights.from_vllm_tp2(speculator.model, target, tp)
++        proposal = DraftProposal(
++            weights,
++            caches,
++            vocab=speculator.vocab_size,
++            mask_token=speculator.parallel_drafting_token_id,
++            max_model_len=speculator.max_model_len,
++            kv_block=kv_cache_spec.block_size,
++            window=kv_cache_spec.sliding_window,
++            device=speculator.device,
++            nstep=speculator.num_speculative_steps,
++        )
++
++        # vLLM's TP2 draft on this rank's shards of the 4-bit draft, its context writes completed to all heads by the
++        # kernels' k | v rows (the qkv rows past the queries, vLLM's _fused_kv_weight layout)
++        weights.write_back_shards(proposal.fp4_weights, speculator.model, tp.rank)
++        speculator.model.model._build_fused_kv_buffers()
++        assert speculator.model.model._fused_kv_bias is None, "TP2: the draft's context K / V without a bias"
++        kv_weight = torch.cat(
++            [proposal.fp4_weights[f"L{i}.qkv"].dequantize()[NQH * HDIM :] for i in range(len(names))]
++        )
++        cls.full_head_kv = FullHeadDraftKv(caches, [layers[name] for name in names], kv_weight, tp)
++        # the full bf16 projections were the quantization's input alone: the kernels read their 4-bit form
++        weights.release_projections(speculator.model)
++
++        return proposal
++
+     @classmethod
+     def eligible_in_step(cls, runner: GPUModelRunner, input_batch: InputBatch) -> bool:
+         """Whether a verify step's launch hosts the proposal (is_eligible's conditions, for the step's launch)."""
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/weights.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/weights.py
+index e3f7024..f9082a5 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/weights.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/draft/weights.py
+@@ -1,10 +1,47 @@
+ from dataclasses import dataclass
++from typing import TYPE_CHECKING
+ 
+ import torch
+ 
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.quant import Fp4Weight
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.schedule import TILE_M
+ 
++if TYPE_CHECKING:  # annotations only
++    from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp2 import ReplicatedTarget, TensorParallel
++
++
++@dataclass
++class Shard:
++    """TP2: how vLLM's TP2 draft holds one projection on a rank: its tensor there, split along dim (0: column-parallel
++    rows, 1: row-parallel input columns; None: replicated), dim 0 in parts each split across the ranks (the stacked
++    q / k / v or gate / up of QKVParallelLinear and MergedColumnParallelLinear: rank r holds the r-th slice of each)."""
++
++    local: torch.Tensor
++    dim: int | None = None
++    parts: tuple[int, ...] | None = None  # (dim 0) the local rows of each stacked part, None: one part
++
++    def gather(self, tp: "TensorParallel") -> torch.Tensor:
++        """The full projection in TP1's layout (each part's ranks' slices in rank order, the parts stacked)."""
++        if self.dim is None:
++            return self.local
++        if self.dim == 1:
++            return tp.gather(self.local, dim=1)
++
++        return torch.cat([tp.gather(part) for part in self.local.split(self.parts or [self.local.shape[0]])])
++
++    def of_rank(self, full: torch.Tensor, rank: int) -> torch.Tensor:
++        """This rank's shard of a full projection in TP1's layout (gather's inverse on one rank)."""
++        if self.dim is None:
++            return full
++        if self.dim == 1:
++            columns = self.local.shape[1]
++            return full[:, rank * columns : (rank + 1) * columns]
++
++        parts = self.parts or (self.local.shape[0],)
++        full_parts = full.split([rows * full.shape[0] // self.local.shape[0] for rows in parts])
++
++        return torch.cat([part[rank * rows : (rank + 1) * rows] for part, rows in zip(full_parts, parts)])
++
+ 
+ @dataclass
+ class DraftLayer:
+@@ -69,6 +106,61 @@ class DraftWeights:
+             lm_input_global_scale_inv=float(lm_head.input_global_scale_inv),
+         )  # fmt: skip
+ 
++    @classmethod
++    def from_vllm_tp2(
++        cls, draft_model: torch.nn.Module, target: "ReplicatedTarget", tp: "TensorParallel"
++    ) -> "DraftWeights":
++        """TP2: the whole draft on each rank (TP2_CONTRACT.md "REPLICATED": its proposal runs on both, with no
++        communication): vLLM's sharded draft projections all-gathered in TP1's layout, the replicated ones (fc, the
++        kernel projections, the selector, norms, codebooks) as vLLM loaded them, the target's full embedding and LM
++        head (vLLM's draft shares the target's vocab-parallel ones)."""
++        draft = draft_model.model
++        lm_head = target.lm_head
++        shards = cls.shards(draft_model)
++        full = {name: shard.gather(tp) for name, shard in shards.items()}
++
++        return cls(
++            fc=full["fc"], hidden_norm=draft.hidden_norm.weight, norm=draft.norm.weight, sel_proj=full["sel_proj"],
++            pred_cb=draft.candidate_selector.predecessor_codebook,
++            succ_cb=draft.candidate_selector.successor_codebook,
++            embed=target.embed, cos_sin=draft.layers[0].self_attn.rotary_emb.cos_sin_cache,
++            layers=[
++                DraftLayer(
++                    qkv=full[f"L{i}.qkv"], o=full[f"L{i}.o"],
++                    q_norm=layer.self_attn.q_norm.weight, k_norm=layer.self_attn.k_norm.weight,
++                    gate_up=full[f"L{i}.gate_up"], down=full[f"L{i}.down"],
++                    in_norm=layer.input_layernorm.weight, post_norm=layer.post_attention_layernorm.weight,
++                    a_base=layer.attention_conv.base_kernel, a_kp=full[f"L{i}.a_kp"],
++                    m_base=layer.mlp_conv.base_kernel, m_kp=full[f"L{i}.m_kp"],
++                )
++                for i, layer in enumerate(draft.layers)
++            ],
++            lm_weight=lm_head.weight, lm_block_scales=lm_head.block_scales, lm_alpha=lm_head.alpha,
++            lm_input_global_scale_inv=lm_head.input_global_scale_inv,
++        )  # fmt: skip
++
++    @staticmethod
++    def shards(draft_model: torch.nn.Module) -> dict[str, Shard]:
++        """TP2: each projection (projections()'s names) as vLLM's TP2 draft holds it on this rank (qwen3_dflash.py,
++        qwen3_dflash2.py: QKVParallelLinear qkv, RowParallelLinear o and down, MergedColumnParallelLinear gate_up,
++        ReplicatedLinear fc, kernel projections and selector projection)."""
++        draft = draft_model.model
++        shards = {"fc": Shard(draft.fc.weight), "sel_proj": Shard(draft.candidate_selector.hidden_projection.weight)}
++        for i, layer in enumerate(draft.layers):
++            attention, gate_up = layer.self_attn, layer.mlp.gate_up_proj.weight
++            shards |= {
++                f"L{i}.a_kp": Shard(layer.attention_conv.kernel_projection.weight),
++                f"L{i}.qkv": Shard(
++                    attention.qkv_proj.weight, dim=0, parts=(attention.q_size, attention.kv_size, attention.kv_size)
++                ),
++                f"L{i}.o": Shard(attention.o_proj.weight, dim=1),
++                f"L{i}.m_kp": Shard(layer.mlp_conv.kernel_projection.weight),
++                f"L{i}.gate_up": Shard(gate_up, dim=0, parts=(gate_up.shape[0] // 2,) * 2),
++                f"L{i}.down": Shard(layer.mlp.down_proj.weight, dim=1),
++            }
++
++        return shards
++
+     def quantized(self) -> dict[str, Fp4Weight]:
+         """Every projection in NVFP4 (the target's format), quantized once, rows in the kernel's order."""
+         fp4_weights = {}
+@@ -88,6 +180,27 @@ class DraftWeights:
+             else:
+                 weight[order] = values
+ 
++    def write_back_shards(self, fp4_weights: dict[str, Fp4Weight], draft_model: torch.nn.Module, rank: int) -> None:
++        """TP2: vLLM's sharded draft projections replaced in place by this rank's shards of their 4-bit values, so that
++        vLLM's own TP2 draft paths (prefill, other shapes) run the same weights as the kernels (write_back's TP1
++        guarantee); the full projections are not vLLM's tensors, nothing reads them after the quantization."""
++        for name, shard in self.shards(draft_model).items():
++            values = fp4_weights[name].dequantize()
++            order = self.row_order(name, values)
++            if order is not None:  # back in vLLM's row order (TP1's: the ranks' gate rows, then their up rows)
++                values = torch.empty_like(values).index_copy_(0, order, values)
++            shard.local.copy_(shard.of_rank(values, rank))
++
++    def release_projections(self, draft_model: torch.nn.Module) -> None:
++        """TP2: the full bf16 projections (gathered for the quantization alone) dropped for vLLM's shards, which hold
++        their memory anyway: the proposal reads the projections' 4-bit form, not these."""
++        for name, shard in self.shards(draft_model).items():
++            if name in ("fc", "sel_proj"):
++                setattr(self, name, shard.local)
++            else:
++                layer, projection = name.split(".")
++                setattr(self.layers[int(layer.removeprefix("L"))], projection, shard.local)
++
+     def projections(self) -> dict[str, torch.Tensor]:
+         """The draft's projections by name (bf16 [rows, K]): the ones its 4-bit form quantizes."""
+         projections = {"fc": self.fc, "sel_proj": self.sel_proj}
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/extension.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/extension.py
+index 0e23183..7f2d62b 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/extension.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/extension.py
+@@ -1,11 +1,31 @@
+ from pear.models.qwen3_5.cuda_extension import CudaExtension
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp_shapes import TpShapes
+ 
+ 
+ class BlackwellNvfp4Extension(CudaExtension):
+-    """The decode megakernel of blackwell/nvfp4/csrc/ as torch.ops.pear_deploy_blackwell_nvfp4, built at first use."""
++    """The decode megakernel of blackwell/nvfp4/csrc/ as torch.ops.pear_deploy_blackwell_nvfp4, built at first use: the
++    whole model's (tp 1); BlackwellNvfp4Tp2Extension is a rank's of vLLM's TP2."""
+ 
+-    OP_NAMESPACE = "pear_deploy_blackwell_nvfp4"
++    OP_NAMESPACE = TpShapes.of(1).op_namespace
+     # no fast math: the kernel reproduces the lowerings of the kernels it replaces (div.full, ex2.approx, rsqrt.approx)
+     # no -std: torch adds the C++ standard its headers need
+     CUDA_FLAGS = ("-O3", "-lineinfo")
+     LINK_FLAGS = ()
++    TP_SIZE = 1  # the tensor-parallel ranks whose shard the build computes (tp_shapes.py)
++
++    @staticmethod
++    def of_tp(tp_size: int) -> type["BlackwellNvfp4Extension"]:
++        """The build of a rank of tp_size ranks."""
++        builds = {build.TP_SIZE: build for build in (BlackwellNvfp4Extension, BlackwellNvfp4Tp2Extension)}
++        assert tp_size in builds, f"the megakernel is built for tensor parallelism {sorted(builds)}, not {tp_size}"
++        return builds[tp_size]
++
++
++class BlackwellNvfp4Tp2Extension(BlackwellNvfp4Extension):
++    """A rank's shard of vLLM's TP2 (csrc with ../common/csrc/tp.cuh's TP2 shapes) as
++    torch.ops.pear_deploy_blackwell_nvfp4_tp2: an op namespace of its own, the same sources."""
++
++    TP_SIZE = 2
++    OP_NAMESPACE = TpShapes.of(2).op_namespace
++    CUDA_FLAGS = (*BlackwellNvfp4Extension.CUDA_FLAGS, *TpShapes.of(2).cuda_flags())
++    is_loaded = False  # (its own: not the TP1 build's, which it derives from)
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/grid.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/grid.py
+new file mode 100644
+index 0000000..3cfe545
+--- /dev/null
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/grid.py
+@@ -0,0 +1,18 @@
++from __future__ import annotations
++
++import os
++
++import torch
++
++# the SMs the megakernels launch on and build their schedules for, when set: a GPU whose SM count the schedules cannot
++# split (B300: 148 = 4 x 37 SMs; it runs on 144) launches on fewer CTAs than it has SMs; unset: all of them
++NSM_ENV = "PEAR_NSM"
++
++
++def launch_sms(device: torch.device) -> int:
++    """The SMs (CTAs per launch) of the megakernels' schedules on this device: PEAR_NSM, else the device's SM count."""
++    sm_count = torch.cuda.get_device_properties(device).multi_processor_count
++    nsm = int(os.environ.get(NSM_ENV, "0")) or sm_count
++    assert 0 < nsm <= sm_count, f"{NSM_ENV}={nsm}: the launch's CTAs are co-resident, one per SM of {sm_count}"
++
++    return nsm
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/peer.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/peer.py
+new file mode 100644
+index 0000000..b96dafd
+--- /dev/null
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/peer.py
+@@ -0,0 +1,88 @@
++from __future__ import annotations
++
++from typing import TYPE_CHECKING, ClassVar
++
++import torch
++import torch.distributed as dist
++from vllm.distributed.device_communicators.custom_all_reduce import CustomAllreduce
++
++if TYPE_CHECKING:  # annotations only
++    from torch.distributed import ProcessGroup
++
++
++class DeviceMemory:
++    """A device allocation as torch sees one through __cuda_array_interface__: a uint8 tensor over raw memory the
++    caching allocator does not own (torch.as_tensor keeps this object, and so nothing else, alive with the tensor)."""
++
++    def __init__(self, address: int, nbytes: int) -> None:
++        self.__cuda_array_interface__ = {"shape": (nbytes,), "typestr": "|u1", "data": (address, False), "version": 3}
++
++
++class PeerArena:
++    """TP2: this rank's device memory that the peer rank's process maps, and the peer's arena mapped on this device: the
++    receive slots of the FIN boundaries, where each rank stores its partial sums into the peer's slots and polls its own
++    (TP2_CONTRACT.md "Peer memory"). The layout is a list of (name, nbytes), packed in its order at ALIGN offsets; both
++    ranks pack the same layout, so `local + offset(name)` and `remote + offset(name)` are the same slot of the two
++    arenas.
++
++    The memory is CUDA IPC memory exchanged as vLLM's custom all-reduce exchanges its buffers in these same workers
++    (CustomAllreduce.create_shared_buffer: cudaMalloc, cudaIpcGetMemHandle, an all_gather_object of the handles over
++    the TP group's CPU group, cudaIpcOpenMemHandle with lazy peer access), zeroed once: a receive word is valid only
++    with its launch's step_seq tag, which is never 0, so the slots are never reset.
++
++    Lifetime: the process's. The runner allocates the arena once in its worker's initialize_from_config, before the
++    schedule's descriptors take its addresses, and never frees it while the engine runs: every launch of the peer
++    stores into this arena through its mapping, and a free would fault the peer's next launch. The allocation and the
++    peer's mapping of it end with the worker processes.
++    """
++
++    ALIGN = 4096  # each slot's offset in the arena, and the arena's size
++    # this TP worker process's arena (one runner per process), which the schedule's FIN ops address: set by the runner
++    # before it builds the step
++    process: ClassVar[PeerArena | None] = None
++
++    def __init__(self, layout: list[tuple[str, int]], device: torch.device, cpu_group: ProcessGroup) -> None:
++        # cpu_group: the TP group's gloo group (vLLM's GroupCoordinator.cpu_group), of exactly 2 ranks
++        self.rank, self.world_size = dist.get_rank(group=cpu_group), dist.get_world_size(group=cpu_group)
++        assert self.world_size == 2, f"a peer arena is the memory of the two ranks of TP2, not of {self.world_size}"
++        self.peer = 1 - self.rank
++        self.layout = list(layout)
++        self.offsets: dict[str, int] = {}
++        nbytes = 0
++        for name, slot_bytes in self.layout:
++            assert name not in self.offsets, f"the arena's slot {name} is laid out twice"
++            self.offsets[name] = nbytes
++            nbytes += self.aligned(slot_bytes)
++        self.nbytes = max(nbytes, self.ALIGN)
++
++        # the peer's stores land in this device's memory through NVLink: its device must reach this one
++        devices: list[int | None] = [None] * self.world_size
++        dist.all_gather_object(devices, device.index, group=cpu_group)
++        if not torch.cuda.can_device_access_peer(device.index, devices[self.peer]):
++            raise RuntimeError(f"the peer arena: GPU {device.index} cannot access its peer GPU {devices[self.peer]}")
++
++        with torch.cuda.device(device):
++            pointers = CustomAllreduce.create_shared_buffer(self.nbytes, group=cpu_group)
++            self.local, self.remote = int(pointers[self.rank]), int(pointers[self.peer])
++            # zeroed here (a never-written word reads as tag 0), before either rank's first launch: the barrier keeps
++            # the peer from launching into this arena before it is zero
++            self.memory = torch.as_tensor(DeviceMemory(self.local, self.nbytes), device=device)
++            self.memory.zero_()
++            torch.cuda.synchronize(device)
++        dist.barrier(group=cpu_group)
++
++    def offset(self, name: str) -> int:
++        """A slot's byte offset in both ranks' arenas."""
++        return self.offsets[name]
++
++    def view(self, name: str, dtype: torch.dtype = torch.uint8) -> torch.Tensor:
++        """This rank's slot as a flat tensor of dtype (inspection and tests: the kernels address the slots)."""
++        index = [slot for slot, _ in self.layout].index(name)
++        start, slot_bytes = self.offsets[name], self.layout[index][1]
++
++        return self.memory[start : start + slot_bytes].view(dtype)
++
++    @classmethod
++    def aligned(cls, nbytes: int) -> int:
++        """nbytes rounded up to ALIGN."""
++        return -(-nbytes // cls.ALIGN) * cls.ALIGN
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py
+index 2624ce2..dad6576 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py
+@@ -18,10 +18,15 @@ from vllm.v1.worker.gpu.sample.states import NO_LOGPROBS
+ from vllm.v1.worker.gpu.spec_decode import rejection_sampler as vllm_rejection
+ from vllm.v1.worker.workspace import use_workspace_lane
+ 
++from pear.models.qwen3_5.deploy.blackwell.nvfp4 import extension as nvfp4_extension
++from pear.models.qwen3_5.deploy.blackwell.nvfp4 import schedule as nvfp4_schedule
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.draft.speculator import ProposalLaunch
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.extension import BlackwellNvfp4Extension
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.grid import launch_sms
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.peer import PeerArena
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.schedule import NT, SS_HOST
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.step import DecodeStep, ModelView
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp2 import ReplicatedTarget, TensorParallel
+ from pear.utils.logging_utils import get_logger
+ 
+ if TYPE_CHECKING:  # annotations only
+@@ -29,6 +34,8 @@ if TYPE_CHECKING:  # annotations only
+     from vllm.v1.worker.gpu.model_runner import BatchReqState
+     from vllm.v1.worker.gpu.sample.sampler import Sampler
+ 
++    from pear.models.qwen3_5.cuda_extension import CudaExtension
++
+ launch_log = get_logger(__name__ + ".launches", default_level="INFO")  # one line per launch and fallback, routed apart
+ 
+ MROPE_SECTIONS = 3  # the (t, h, w) positions of a token
+@@ -46,7 +53,7 @@ class TopKLogProbs:
+     CHUNK_VECS = 256 * 8  # a CTA's vectors at most (logprobs.cuh LP_CHUNK_VECS)
+ 
+     def __init__(self, device: torch.device) -> None:
+-        self.num_sms = torch.cuda.get_device_properties(device).multi_processor_count
++        self.num_sms = launch_sms(device)  # (PEAR_NSM: fewer CTAs than SMs, grid.py)
+         self.partials = torch.empty(
+             self.MAX_ROWS * self.MAX_CHUNKS * self.PARTIAL_BYTES, dtype=torch.uint8, device=device
+         )
+@@ -84,7 +91,7 @@ class TopKLogProbs:
+         token_ids = torch.empty((rows, self.K + 1), dtype=torch.int64, device=logits.device)
+         logprobs = torch.empty((rows, self.K + 1), dtype=torch.float32, device=logits.device)
+         ranks = torch.empty(rows, dtype=torch.int64, device=logits.device)
+-        torch.ops.pear_deploy_blackwell_nvfp4.topk_logprobs(
++        DecodeLaunch.ops.topk_logprobs(
+             logits,
+             sampled_token_ids.to(torch.int64),
+             self.partials,
+@@ -210,7 +217,7 @@ class LaunchedOutput(AsyncOutput):
+         self.copy_event = torch.cuda.Event(blocking=True)  # recorded by copy_slot only
+ 
+     def get_output(self) -> ModelRunnerOutput:
+-        if self.seq is None or not torch.ops.pear_deploy_blackwell_nvfp4.wait_flag(
++        if self.seq is None or not DecodeLaunch.ops.wait_flag(
+             self.step.ss_flags, self.slot, self.seq, self.WAIT_US
+         ):
+             self.copy_slot()
+@@ -229,9 +236,20 @@ class DecodeLaunch:
+     """vLLM's V2 model runner with every decode or verify step of a single request run as one megakernel launch."""
+ 
+     SEQ_MASK = 0x7FFFFFFF  # the host ring flags' sequence wraps within non-negative int32 (wait_flag's)
++    # TP2: the launches' step_seq, the FIN receive words' tag (TP2_CONTRACT.md): a u32 from 1, never 0
++    STEP_SEQ_MAX = 0xFFFFFFFF
++    # TP2: the FIN receive slots without package B's schedule.tp2_layout: 128 FIN ops x 40 tiles x 128 rows x 8 tokens
++    # of 8-byte tagged words
++    FIN_LAYOUT = (("fin_recv", 128 * 40 * 128 * 8 * 8),)
+ 
+-    # one model runner per process (TP1): the process's step and the sampling paths its launches take
++    # one model runner per process (one per TP rank at TP2): the process's step and the sampling paths its launches take
+     step: DecodeStep | None = None
++    ops = None  # the megakernel build's op namespace (torch.ops.<OP_NAMESPACE>), loaded by initialize_from_config
++    # TP2: this rank of the engine's tensor parallelism (None at TP1), and its launch counter (the header's step_seq):
++    # both ranks launch the same steps in the same order, vLLM's executor broadcasting each step's scheduler output
++    # and sampling call to both workers (MultiprocExecutor.collective_rpc)
++    tp: TensorParallel | None = None
++    step_seq: int = 0
+     topk: TopKLogProbs | None = None
+     spec_sampler: SpecSampler | None = None
+     # the outputs of the step just launched: its spec sampler's, or its logits for vLLM's sampler
+@@ -268,7 +286,12 @@ class DecodeLaunch:
+         def initialize_from_config(self, kv_cache_config):
+             vllm_initialize(self, kv_cache_config)
+             runner = self.model_runner
++            tp_size = runner.parallel_config.tensor_parallel_size
+             view = ModelView.from_runner(runner)
++            if tp_size == TensorParallel.TP2:  # this rank's shards, the replicated embedding and LM head in full
++                cls.tp = TensorParallel.of_worker()
++                target = ReplicatedTarget.ensure(runner.get_model().language_model, cls.tp)
++                view.embed, view.lm_head = target.embed, target.lm_head
+             reason = DecodeStep.unsupported_reason(view)
+             if reason is not None:
+                 raise RuntimeError(f"the decode megakernel cannot run this engine: {reason}")
+@@ -279,8 +302,17 @@ class DecodeLaunch:
+                 raise RuntimeError(
+                     f"the decode megakernel runs the verify steps of a DFlash 2 draft of {NT - 1} tokens"
+                 )
+-            BlackwellNvfp4Extension.load()
+-            cls.step = DecodeStep(view, runner.device, proposal)
++            extension = cls.extension(tp_size)
++            extension.load()
++            cls.ops = getattr(torch.ops, extension.OP_NAMESPACE)
++            if cls.tp is not None:  # the FIN receive slots, before the schedule's descriptors take their addresses
++                cls.tp.check_equal(launch_sms(runner.device), "the launch's SMs (PEAR_NSM)")
++                tp2_layout = getattr(nvfp4_schedule, "tp2_layout", None)
++                layout = tp2_layout(view) if tp2_layout is not None else list(cls.FIN_LAYOUT)
++                PeerArena.process = PeerArena(layout, runner.device, cls.tp.cpu_group)
++            # TP2: this rank's shard schedule, its FIN ops' partials exchanged through the peer arena (integration glue)
++            tp_kw = {} if cls.tp is None else dict(tp=cls.tp.size, rank=cls.tp.rank, arena=PeerArena.process)
++            cls.step = DecodeStep(view, runner.device, proposal, **tp_kw)
+             cls.topk = TopKLogProbs(runner.device)
+             cls.spec_sampler = SpecSampler()
+ 
+@@ -316,6 +348,7 @@ class DecodeLaunch:
+                 for req_id in scheduler_output.finished_req_ids:
+                     cls.gdnt_parities.pop(req_id, None)
+                 if intermediate_tensors is None:
++                    # (TP2: the same decision on both ranks, from the same scheduler output and request states)
+                     req_id, reason = cls.request_to_launch(self, scheduler_output)
+                     if req_id is not None:
+                         return cls.launch(self, scheduler_output, req_id)
+@@ -370,6 +403,15 @@ class DecodeLaunch:
+         GPUModelRunner.sample_tokens = sample_tokens
+         MambaHybridModelState.postprocess_state = postprocess_state
+ 
++    @staticmethod
++    def extension(tp_size: int) -> type[CudaExtension]:
++        """The megakernel's build for the engine's tensor parallelism: TP2's own build in its op namespace (package A's
++        extension.py, BlackwellNvfp4Tp2Extension if it names one, else its PEAR_TP-keyed BlackwellNvfp4Extension)."""
++        if tp_size == TensorParallel.TP2:
++            return getattr(nvfp4_extension, "BlackwellNvfp4Tp2Extension", BlackwellNvfp4Extension)
++
++        return BlackwellNvfp4Extension
++
+     @classmethod
+     def request_to_launch(
+         cls, runner: GPUModelRunner, scheduler_output: SchedulerOutput
+@@ -455,6 +497,15 @@ class DecodeLaunch:
+             def draft_args(slot: int) -> int:
+                 return ProposalLaunch.hosted_args(runner, input_batch, step.aux, step.ss_ring, slot, step.tensors)
+ 
++        if cls.tp is not None:  # TP2: the launch's tag, the same on both ranks (they launch the same steps in order)
++            cls.step_seq = cls.step_seq % cls.STEP_SEQ_MAX + 1
++            cls.step.step_seq = cls.step_seq  # TP2 header step_seq (package B: step.py's header packer writes it)
++            if cls.tp.is_checked:
++                cls.tp.check_equal(
++                    (cls.step_seq, req_id, T, pos, parity, spec_inputs is not None, draft_args is not None, is_booked,
++                     None if prev_launch is None else prev_launch["post"]),
++                    f"launch {cls.step_seq}'s inputs",
++                )  # fmt: skip
+         launch_outputs = cls.step.launch(
+             token_ptr=runner.input_buffers.input_ids.data_ptr(),
+             pos=pos,
+@@ -471,15 +522,16 @@ class DecodeLaunch:
+         )
+         ProposalLaunch.is_fused = draft_args is not None
+         cls.launches += 1
+-        launch_log.info(
+-            "decode megakernel launch %d: request %s, T %d, position %d, sampler %s, draft %s",
+-            cls.launches,
+-            req_id,
+-            T,
+-            pos,
+-            "in launch" if spec_inputs is not None else "vLLM's",
+-            "in launch" if draft_args else "vLLM's",
+-        )
++        if cls.tp is None or cls.tp.is_output_rank:  # (TP2: the output rank's log alone)
++            launch_log.info(
++                "decode megakernel launch %d: request %s, T %d, position %d, sampler %s, draft %s",
++                cls.launches,
++                req_id,
++                T,
++                pos,
++                "in launch" if spec_inputs is not None else "vLLM's",
++                "in launch" if draft_args else "vLLM's",
++            )
+ 
+         if spec_inputs is not None:
+             cls.pending_spec_outputs = launch_outputs
+@@ -534,7 +586,9 @@ class DecodeLaunch:
+         has_post = not pending.get("posted") and is_booked and pending["req"] == req_idx
+         if not (has_post or pending.get("posted")):
+             cls.post_update(runner, pending)
+-        has_output = not pending["output"].is_copied
++        # TP2: OP_PREV's host ring outputs on the output rank alone, whose get_output vLLM's executor calls (the other
++        # rank's LaunchedOutput is never read); its post_update on both, the same device bookkeeping
++        has_output = not pending["output"].is_copied and (cls.tp is None or cls.tp.is_output_rank)
+         if not (has_post or has_output):
+             return None
+ 
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py
+index b2d602c..25df792 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py
+@@ -5,6 +5,8 @@ from enum import IntEnum
+ 
+ import torch
+ 
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp_shapes import TpShapes
++
+ # the packed layouts of csrc/: Instr (step.cuh) and the 256-byte descriptors OpDesc (megakernel.cu), AttnDesc
+ # (attention.cuh)
+ INSTR = struct.Struct("<4H6I")
+@@ -44,17 +46,20 @@ CHUNK_B = NT * STAGE_BYTES  # one 128-byte K chunk of the B operand (all rows)
+ SFB_CHUNK = 2 * NT * 16  # bytes of NVFP4 B scales per K chunk (megakernel.cu sfb_pos)
+ B_CHUNKS, SFB_CHUNKS = 35, 20  # an instruction's K chunks at most: its B buffer (megakernel.cu), NVFP4 scales
+ MAX_PARTS = 256  # parts per M tile an ACC_CNT word counts (megakernel.cu CNT_BITS)
+-GDN_V_HEADS = 48  # the Gated DeltaNet's value heads
+-ATT_KV_HEADS = 4  # the full attention's kv heads
+-ATT_Q_HEADS = 24  # the full attention's query heads
+-ATT_QKV_ROWS = 14336  # the attention's qkv projection: the queries and their gates, the keys, the values
++# the whole model's shapes (TP1); a schedule lowers its rank's, Schedule.shapes (tp_shapes.py: TP2 halves the heads)
++WHOLE_MODEL = TpShapes.of(1)
++GDN_V_HEADS = WHOLE_MODEL.gdn_v_heads  # the Gated DeltaNet's value heads (48)
++ATT_KV_HEADS = WHOLE_MODEL.att_kv_heads  # the full attention's kv heads (4)
++ATT_Q_HEADS = WHOLE_MODEL.att_q_heads  # the full attention's query heads (24)
++ATT_QKV_ROWS = WHOLE_MODEL.att_qkv_rows  # the attention's qkv projection: the queries with their gates, keys, values
+ ATT_PAGE = 64  # tokens per attention page (attention.cuh ATT_PAGE): one kernel block of the cache, or two of 32 tokens
+ ATT_ROW_BYTES = 1024  # one token's k | v of a kv head (bf16 256 + 256)
+ ATT_NT = 8  # tokens per step at most (attention.cuh ATT_NT)
+ ATT_PO_BLOCK = ATT_NT * 64  # bf16 values per partial block: [tokens][64 dims] (attention.cuh ATT_PO_BLOCK)
+-ATT_MAX_SPLITS = 40  # splits per kv head at most (attention.cuh: the combine's blocks fill the staging buffer)
+-ATT_COMBINE_ITEMS = 96  # the combine's items: (query head, quarter of its dims)
+-ATT_OUT = ATT_Q_HEADS * 256  # the attention output (query heads x head dim)
++# splits per kv head at most (attention.cuh: the combine's blocks fill the staging buffer; TP2's 64 reach below it)
++ATT_MAX_SPLITS = WHOLE_MODEL.att_max_splits
++ATT_COMBINE_ITEMS = WHOLE_MODEL.att_combine_items  # the combine's items: (query head, quarter of its dims)
++ATT_OUT = WHOLE_MODEL.att_out  # the attention output (query heads x head dim)
+ LOG2E = 1.4426950408889634  # log2(e): the softmax's exp2 scale
+ # Instr.aux bits of a GEMV instruction (megakernel.cu): bit 1 the prologue's warm-up dry run, bit 2 no producer gate,
+ # bits 8..15 its TMEM park slots, bits 16..19 its pacing limit; of an attention combine: bit 0 the dry copy
+@@ -156,6 +161,10 @@ class OpDescField(IntEnum):
+     NW = 5
+     X_OUT = 6
+     R_OUT = 7
++    # (TP2) a FIN op's receive slots and rank in fields a FIN op leaves unused (megakernel.cu OpDesc unions)
++    RECV_LOCAL = 6  # x_out
++    RECV_REMOTE = 7  # r_out
++    TP_RANK = 9  # rec
+     P0 = 10  # p[0]
+     P2 = 12  # p[2]
+     ALPHA = 14
+@@ -171,6 +180,8 @@ class OpDescField(IntEnum):
+     MTILES = 26
+     RES_BF16 = 28
+     EPI = 29
++    VAL = 30
++    TP = 34  # (TP2) qstash: the ranks a FIN op's K is split over
+     ACT_STRIDE = 36
+     FIN = 37
+     SHARED_B_CONS = 40
+@@ -182,6 +193,30 @@ class OpDescField(IntEnum):
+ 
+ DESC_XN, DESC_TWIN = 31, 35  # OpDesc fields set after their op is added (DESC.unpack indices)
+ 
++# (TP2) the peer memory the step reads (nvfp4/peer.py PeerArena: each rank's arena, mapped on both GPUs): each FIN op
++# instance's receive slots, the peer's partials of its M tiles (megakernel.cu tp2_exchange): [tiles][NT][128] u64
++# tagged words {step_seq, fp32 or a bf16 pair}, the op's own slots (the peer may be one FIN op, or a step's tail, ahead)
++TP2_FIN_RECV = "fin_recv"
++TP2_FIN_TILES = K_NORM // TILE_ROWS  # a FIN op's M tiles: its outputs are the residual stream
++TP2_WORD_BYTES = 8
++TP2_FIN_OP_BYTES = TP2_FIN_TILES * NT * TILE_ROWS * TP2_WORD_BYTES  # one FIN op's slots (fp32 words; bf16 pairs: half)
++TP2_FIN_PER_LAYER = 2  # o_proj / out_proj, down
++TP2_LAYERS = 64  # the text model's decoder layers (a config without num_hidden_layers)
++
++
++def tp2_layout(cfg: object = None) -> list[tuple[str, int]]:
++    """The peer arena's regions (name, bytes) a TP2 step reads, in their order (PeerArena packs them 4 KB aligned):
++    the receive slots of the step's FIN ops, 2 per decoder layer (cfg: the text config, or a dict, with
++    num_hidden_layers and hidden_size; None: Qwen3.8-27B's)."""
++
++    def get(key: str, default: int) -> int:
++        value = cfg.get(key) if isinstance(cfg, dict) else getattr(cfg, key, None)
++        return default if value is None else int(value)
++
++    assert get("hidden_size", K_NORM) == K_NORM, "TP2: the FIN ops' outputs are the hidden size's M tiles"
++
++    return [(TP2_FIN_RECV, TP2_FIN_PER_LAYER * get("num_hidden_layers", TP2_LAYERS) * TP2_FIN_OP_BYTES)]
++
+ 
+ class Schedule:
+     """The decode megakernel's instructions per SM and the operation descriptors they point to (csrc/megakernel.cu)."""
+@@ -230,13 +265,26 @@ class Schedule:
+     U32_LIMIT = 2**32  # zero_next_acc's 32-bit word count (the copies' words times the instruction count)
+     SFB_COPY_BYTES = 512  # an NVFP4 scale copy's reach, 32 rows x 16 bytes (megakernel.cu SFB_BYTES)
+     PRO_THREADS = 256  # the prologue warps' threads (megakernel.cu NPRO)
+-    GDN_HEAD_ITEMS = 3  # the Gated DeltaNet core's items per value head (gdn_t.cuh GT_ITEMS)
+     GDN_V_DIM = 128  # a value head's dims (gdn_t.cuh GT_V)
+     ATT_HEAD_QUARTERS = 4  # a query head's quarters of its dims: the partial o's blocks (and the combine's items)
+     COST_SLACK = 1e-9  # split_last's float slack when it checks the last range's cost against the bound
+ 
+-    def __init__(self, nsm: int, device: torch.device) -> None:
++    def __init__(
++        self, nsm: int, device: torch.device, tp_size: int = 1, *, tp: int | None = None, rank: int = 0,
++        arena: object = None,
++    ) -> None:
++        # (TP2) tp 2: the rank's shapes the ops are lowered with (a rank of vLLM's TP2, the kernel's TP2 build, that
++        # build's ops for make_tmap), and the row-parallel ops' (FIN) partials exchanged with the peer rank through the
++        # peer arena (its local / remote addresses, offset(name); nvfp4/peer.py PeerArena); tp 1: no arena
++        # tp_size: the shapes (the rank's shards); tp: the FIN exchange (2 only with a peer arena; None: as tp_size). A
++        # TP2-shaped schedule without an arena (tp 1) lowers the rank's shards with no exchange (CPU dry builds)
++        tp = tp_size if tp is None else tp
++        assert tp in (1, 2) and 0 <= rank < tp and (arena is not None) == (tp == 2), "TP: 1, or 2 with a peer arena"
++        assert tp == 1 or tp_size == 2, "the FIN exchange needs the TP2 shapes"
+         self.nsm, self.device = nsm, device
++        self.tp, self.rank, self.arena = tp, rank, arena
++        self.shapes = TpShapes.of(tp_size)
++        self.ops = getattr(torch.ops, self.shapes.op_namespace)
+         self.descs: list[bytes] = []
+         self.sm_instrs: list[list[bytes]] = [[] for _ in range(nsm)]
+         self.ctr_count: list[int] = []
+@@ -446,18 +494,35 @@ class Schedule:
+             self.keep.append(logits)
+         else:
+             load = None if balance is None else [r1 - r0 for r0, r1 in self.acc[balance]["ranges"]]
+-            ranges = self.split(stages, n_inst) if load is None else self.split_balanced(stages, load)
++            # (tp > 1) PRO_COPY_B takes its B from its twin's prologue: only the SMs where the balance op (its twin)
++            # has stages, which split_halves leaves some SMs without
++            on = None
++            if pro == Pro.COPY_B and load is not None and self.shapes.tp > 1 and not all(load):
++                on = [sm for sm, sm_load in enumerate(load) if sm_load]
++            if on is not None:
++                ranges = self.scatter(self.split_balanced(stages, [load[sm] for sm in on]), on, n_inst)
++            else:
++                ranges = self.split(stages, n_inst) if load is None else self.split_balanced(stages, load)
+             assert balance is None or is_exact, "balance: an uneven split needs order-independent sums"
+             parts = max(self.parts_per_tile(ranges, spm, mtiles))
+             if is_aligned and parts > 2:
+-                ranges = self.split_aligned(spm, mtiles, n_inst)
++                # (tp > 1: fewer M tiles than half the SMs, as a rank's input projections: each in two halves)
++                if self.shapes.tp > 1 and n_inst > 2 * mtiles:
++                    ranges = self.split_halves(spm, mtiles, n_inst)
++                else:
++                    ranges = self.split_aligned(spm, mtiles, n_inst)
+                 parts = max(self.parts_per_tile(ranges, spm, mtiles))
+             if is_exact and not is_aligned and not has_ll_parts and parts > 2:  # (ACC_CNT)
+                 penalty = self.SEG_PEN if kind == Kind.NVFP4 else self.SEG_PEN_FP8
+-                ranges = self.split_seg(stages, spm, penalty, load or [0] * n_inst)
++                if on is not None:
++                    ranges = self.scatter(self.split_seg(stages, spm, penalty, [load[sm] for sm in on]), on, n_inst)
++                else:
++                    ranges = self.split_seg(stages, spm, penalty, load or [0] * n_inst)
+                 parts = max(self.parts_per_tile(ranges, spm, mtiles))
+                 assert parts > 2
+             fmt = AccFmt.CNT if is_exact and parts > 2 else AccFmt.F32
++            # (TP2: a row-parallel op's partials are exchanged only by its finishers, so it stays a FIN op)
++            assert self.tp == 1 or not fin or fmt == AccFmt.CNT, "TP2: a FIN op of > 2 parts per M tile"
+             fin = fin and fmt == AccFmt.CNT
+             # (FIN: no accumulator, nothing to zero; ACC_F32: 4-byte sums, ACC_CNT: 8-byte counted words)
+             nbytes = 0 if fin else NT * mtiles * TILE_ROWS * (4 if fmt == AccFmt.F32 else 8)
+@@ -525,6 +590,8 @@ class Schedule:
+         )  # fmt: skip
+ 
+         desc = len(self.descs) - 1
++        if fin_tag and self.tp == 2:
++            self.tp2_slots(desc, fin_tag)
+         self.acc[desc] = dict(t=acc, fmt=fmt, rows=rows, spm=spm, ranges=ranges, act=act, val=val, llw=llw, qw=qw)
+         if has_ll_parts:
+             self.polled_epi_descs.add(desc)
+@@ -582,8 +649,9 @@ class Schedule:
+             in_mode, qw, qw_part = GT_IN_ACC, qkvz_acc["t"].data_ptr(), qkvz_acc["t"].stride(0)
+ 
+         # the dot products' sums, left in smem by in_proj_qkv's prologue (OpDesc::xn: ba is its rows)
++        v_heads = self.shapes.gdn_v_heads
+         if ba_w is not None:
+-            assert ba_w.dtype == torch.bfloat16 and ba_w.is_contiguous() and ba_w.shape == (2 * GDN_V_HEADS, K_NORM)
++            assert ba_w.dtype == torch.bfloat16 and ba_w.is_contiguous() and ba_w.shape == (2 * v_heads, K_NORM)
+             ba_mode, ba, ba_stride = GT_BA_SMEM, ba_w.data_ptr(), 0
+         else:
+             ba_acc = self.acc[src_ba]
+@@ -596,8 +664,9 @@ class Schedule:
+         assert conv_state.dim() == 3 and conv_state.stride(2) == 1 and ssm_state[0].is_contiguous()
+         self.keep += [conv_state, ssm_state, out, ll, run, rec] + ([ba_w] if ba_w is not None else [])
+         assert gnorm["act"].dtype == torch.uint8
+-        assert gnorm["act"].numel() >= GDN_V_HEADS * CHUNK_B + gnorm["act_stride"]
+-        assert gnorm["ssx"].dtype == torch.int64 and gnorm["ssx"].numel() >= GDN_V_HEADS * self.GDN_HEAD_ITEMS * NT
++        assert gnorm["act"].numel() >= v_heads * CHUNK_B + gnorm["act_stride"]
++        assert gnorm["ssx"].dtype == torch.int64 and gnorm["ssx"].numel() >= self.shapes.gdn_items * NT
++        assert conv_state.shape[-1] == conv_w.shape[0] == self.shapes.gdn_conv_dim, "the rank's conv channels"
+         self.keep += [gnorm["act"], gnorm["nw"], gnorm["ssx"]] + ([gnorm["zw"]] if gnorm["zw"] is not None else [])
+ 
+         self.descs.append(
+@@ -651,23 +720,26 @@ class Schedule:
+         assert kv_cache.dtype == torch.bfloat16 and kv_cache.is_contiguous()
+         # tokens per kernel block: 64, or 32 when 64 does not divide vLLM's block size (800 tokens at 3 drafts per step)
+         block_tokens = kv_cache.shape[2]
++        shapes = self.shapes  # (the rank's heads)
++        kv_heads, q_heads = shapes.att_kv_heads, shapes.att_q_heads
+         assert block_tokens in (ATT_PAGE // 2, ATT_PAGE), "kernel blocks"
+-        assert tuple(kv_cache.shape[1:]) == (ATT_KV_HEADS, block_tokens, ATT_ROW_BYTES // 2), "kernel blocks"
++        assert tuple(kv_cache.shape[1:]) == (kv_heads, block_tokens, ATT_ROW_BYTES // 2), "kernel blocks"
+         assert self.acc[src]["fmt"] == AccFmt.F32, "the attention core reads the qkv sums as fp32"
++        assert self.acc[src]["rows"] == shapes.att_qkv_rows, "the rank's qkv projection"
+         assert cos_sin.dtype == torch.bfloat16 and cos_sin.is_contiguous()
+-        n_splits = max(1, self.nsm // ATT_KV_HEADS)
+-        assert n_splits <= ATT_MAX_SPLITS
++        n_splits = max(1, self.nsm // kv_heads)
++        if shapes.tp > 1:  # (a rank's 2 KV heads: nsm / 2 splits past the combine's 64, which leave SMs idle)
++            n_splits = min(n_splits, shapes.att_max_splits)
++        assert n_splits <= shapes.att_max_splits
+ 
+-        rows = kv_cache.shape[0] * ATT_KV_HEADS * block_tokens
+-        tmap = torch.ops.pear_deploy_blackwell_nvfp4.make_tmap(kv_cache, rows, ATT_ROW_BYTES, block_tokens).to(
+-            self.device
+-        )
++        rows = kv_cache.shape[0] * kv_heads * block_tokens
++        tmap = self.ops.make_tmap(kv_cache, rows, ATT_ROW_BYTES, block_tokens).to(self.device)
+         # the splits' partials: o, bf16 blocks [query head][quarter][split][tokens][64]; m, l [query head][split][T][2]
+         po = torch.zeros(
+-            ATT_Q_HEADS * self.ATT_HEAD_QUARTERS * n_splits * ATT_PO_BLOCK, dtype=torch.bfloat16, device=self.device
++            q_heads * self.ATT_HEAD_QUARTERS * n_splits * ATT_PO_BLOCK, dtype=torch.bfloat16, device=self.device
+         )
+-        ml = torch.zeros(ATT_Q_HEADS * n_splits * ATT_NT * 2, dtype=torch.float32, device=self.device)
+-        act = torch.zeros(ATT_OUT // STAGE_BYTES * CHUNK_B, dtype=torch.uint8, device=self.device)  # o_proj's B layout
++        ml = torch.zeros(q_heads * n_splits * ATT_NT * 2, dtype=torch.float32, device=self.device)
++        act = torch.zeros(shapes.att_out // STAGE_BYTES * CHUNK_B, dtype=torch.uint8, device=self.device)  # o_proj's B
+         self.keep += [tmap, po, ml, act, kv_cache, q_norm_w, k_norm_w, cos_sin]
+ 
+         self.descs.append(
+@@ -679,21 +751,22 @@ class Schedule:
+         )  # fmt: skip
+ 
+         desc = len(self.descs) - 1
+-        n = ATT_KV_HEADS * n_splits
++        n, n_combine = kv_heads * n_splits, shapes.att_combine_items
++        assert n <= self.nsm and n_combine <= self.nsm, "attention: an item per SM"
+         c_split = self.new_counter(2 * n)
+         zero_aux = zero_ctr + 1 if zero_ctr is not None else 0  # the cache write waits for the step's block zeroing
+ 
+         # a dry copy of each combine item before the split on its SM (no dependency, no counter): the combine's code is
+         # warmed while the prologue warps wait for the qkv projection
+-        for i in range(ATT_COMBINE_ITEMS):
++        for i in range(n_combine):
+             sm = (self.nsm - 1 - i) % self.nsm
+             self.sm_instrs[sm].append(INSTR.pack(Op.ATTN_COMBINE, desc, NO_CTR, NO_CTR, i, 0, i, AUX_DRY, 0, 0))
+         for i in range(n):
+             self.sm_instrs[i % self.nsm].append(INSTR.pack(Op.ATTN, desc, dep, c_split, i, 0, i, zero_aux, 0, 0))
+ 
+-        c_comb = self.new_counter(2 * ATT_COMBINE_ITEMS)
++        c_comb = self.new_counter(2 * n_combine)
+         self.act_of_ctr[c_comb] = act
+-        for i in range(ATT_COMBINE_ITEMS):
++        for i in range(n_combine):
+             sm = (self.nsm - 1 - i) % self.nsm
+             self.sm_instrs[sm].append(INSTR.pack(Op.ATTN_COMBINE, desc, c_split, c_comb, i, 0, i, 0, 0, 0))
+ 
+@@ -779,12 +852,13 @@ class Schedule:
+             # (the codes' sentinel nibble 0x8; the scales' byte 0xFF)
+             b[:, : K_NORM // 256 * CHUNK_B] = self.NVFP4_CODE_SENTINEL
+ 
+-        # xn, in_proj_ba's input: the finishers' b / a partial dot products with its rows ba_w [2][mtiles][96][NT] fp32,
+-        # else bf16(x_n) [2][NT][K]
++        # xn, in_proj_ba's input: the finishers' b / a partial dot products with its rows ba_w [2][mtiles][96][NT] fp32
++        # (TP2: 48 rows), else bf16(x_n) [2][NT][K]
+         baw = ba_w if xn and ba_w is not None else None
+         if baw is not None:
+-            assert baw.dtype == torch.bfloat16 and baw.is_contiguous() and baw.shape == (2 * GDN_V_HEADS, K_NORM)
+-            xnb = torch.full((2, mtiles, 2 * GDN_V_HEADS, NT), -1, dtype=torch.int32, device=self.device)
++            ba_rows = 2 * self.shapes.gdn_v_heads  # (megakernel.cu BA_OUT)
++            assert baw.dtype == torch.bfloat16 and baw.is_contiguous() and baw.shape == (ba_rows, K_NORM)
++            xnb = torch.full((2, mtiles, ba_rows, NT), -1, dtype=torch.int32, device=self.device)
+         else:
+             xnb = torch.full((2, NT, K_NORM), -1, dtype=torch.int16, device=self.device) if xn else None
+ 
+@@ -890,6 +964,8 @@ class Schedule:
+ 
+     def finalize(self) -> dict:
+         """The schedule's device tensors: its instructions marked, then the draft's lists after them."""
++        if self.shapes.tp > 1:
++            self.check_ba_items()
+         self.mark_warm()
+         self.mark_park()
+         self.mark_perm()
+@@ -923,6 +999,26 @@ class Schedule:
+             "keep": self.keep,  # the buffers the descriptors point to live as long as the schedule
+         }
+ 
++    def check_ba_items(self) -> None:
++        """(tp > 1) Assert that each SM whose in_proj_qkv instruction has no stages (split_halves) gets its GDN item's
++        b / a all the same: from the shared B's partials or bf16(x_n) (megakernel.cu BA_WITHOUT_STAGES), not from an
++        RMSNorm prologue's dot products, which only an instruction with stages runs."""
++        for sm, sm_list in enumerate(self.sm_instrs):
++            for instr in sm_list:
++                fields = INSTR.unpack(instr)
++                if fields[InstrField.OP] != Op.GEMV or fields[InstrField.R0] < fields[InstrField.R1]:
++                    continue
++                desc = DESC.unpack(self.descs[fields[InstrField.DESC_INDEX]])
++                if not desc[DESC_XN] or sm >= self.shapes.gdn_items:
++                    continue
++                prod = desc[OpDescField.SRC]
++                assert (
++                    desc[OpDescField.PRO] == Pro.ACT
++                    and desc[OpDescField.NW]
++                    and prod != NO_CTR
++                    and DESC.unpack(self.descs[prod])[OpDescField.SHARED_XN]
++                ), f"SM {sm}: in_proj_qkv without stages takes its GDN item's b / a from the shared B only"
++
+     def check_prologue(
+         self, pro: Pro, K: int, kind: Kind, src: int, ranges: list[tuple[int, int]], spm: int, res_bf16: bool
+     ) -> None:
+@@ -975,6 +1071,30 @@ class Schedule:
+                     )
+                 ), "PRO_COPY_B: the twin of an FP8 RMSNorm prologue (shared B: of its consumer's staging)"
+ 
++    def tp2_slots(self, desc: int, fin_tag: int) -> None:
++        """(TP2) FIN op desc's receive slots: the arena's fin_recv slots of its index among the step's FIN ops (fin_tag -
++        1), at this rank's address (recv_local, polled) and the peer's (recv_remote, stored to), its rank and tp."""
++        fields = DESC.unpack(self.descs[desc])
++        assert fields[OpDescField.MTILES] == TP2_FIN_TILES and fields[OpDescField.N_OUT] == K_NORM, (
++            "TP2: a FIN op over the hidden size's M tiles"
++        )
++        # (the receive fields' own meanings unused: a validated op has no prologue stores, a GEMV no record, qstash 0)
++        assert fields[OpDescField.VAL] and not any(
++            fields[f] for f in (OpDescField.RECV_LOCAL, OpDescField.RECV_REMOTE, OpDescField.TP_RANK, OpDescField.TP)
++        ), "TP2: a FIN op's receive fields free"
++        nbytes = getattr(self.arena, "nbytes", None)  # (the region's size, when the arena tells it)
++        capacity = (
++            nbytes(TP2_FIN_RECV) if callable(nbytes) else dict(tp2_layout())[TP2_FIN_RECV]
++        ) // TP2_FIN_OP_BYTES
++        assert 1 <= fin_tag <= capacity, f"TP2: FIN op {fin_tag} past the arena's {capacity} receive slots"
++        offset = self.arena.offset(TP2_FIN_RECV) + (fin_tag - 1) * TP2_FIN_OP_BYTES
++        local, remote = int(self.arena.local) + offset, int(self.arena.remote) + offset
++        assert local % TP2_WORD_BYTES == 0 and remote % TP2_WORD_BYTES == 0
++        self.set_field(desc, OpDescField.RECV_LOCAL, local)
++        self.set_field(desc, OpDescField.RECV_REMOTE, remote)
++        self.set_field(desc, OpDescField.TP_RANK, self.rank)
++        self.set_field(desc, OpDescField.TP, self.tp)
++
+     def fin_tables(self, ranges: list[tuple[int, int]], spm: int, mtiles: int) -> tuple[int, int, int]:
+         """A FIN op's tag (1 + its index among the step's FIN ops), the FIN ops' shared workspace of tagged words and
+         its parts' first stages per M tile (a tile's first part finishes it: megakernel.cu epilogue_gemv)."""
+@@ -1010,9 +1130,7 @@ class Schedule:
+ 
+     def tmap(self, w: torch.Tensor, box_rows: int) -> int:
+         """An SW128 TMA descriptor (box 128 B x box_rows) over a row-major weight matrix; returns its device address."""
+-        tma_desc = torch.ops.pear_deploy_blackwell_nvfp4.make_tmap(
+-            w, w.shape[0], w.shape[1] * w.element_size(), box_rows
+-        )
++        tma_desc = self.ops.make_tmap(w, w.shape[0], w.shape[1] * w.element_size(), box_rows)
+         tma_desc = tma_desc.to(self.device)
+         self.keep.append(tma_desc)
+         return tma_desc.data_ptr()
+@@ -1368,9 +1486,10 @@ class Schedule:
+         if desc in self.gn_out:
+             return "out_proj"
+         # (shared B: an RMSNorm consumer taking its B from the producer: the norm's weights kept)
++        z_rows, qkv_rows = self.shapes.gdn_v_heads * self.GDN_V_DIM, self.shapes.att_qkv_rows  # (the rank's)
+         if pro == Pro.ACT and fields[OpDescField.NW]:
+-            return "in_z" if n_out == GDN_V_HEADS * self.GDN_V_DIM else "qkv" if n_out == ATT_QKV_ROWS else "in_qkv"
+-        return {Pro.ACT: "o_proj", Pro.COPY_B: "in_z"}.get(pro, "qkv" if n_out == ATT_QKV_ROWS else "in_qkv")
++            return "in_z" if n_out == z_rows else "qkv" if n_out == qkv_rows else "in_qkv"
++        return {Pro.ACT: "o_proj", Pro.COPY_B: "in_z"}.get(pro, "qkv" if n_out == qkv_rows else "in_qkv")
+ 
+     def set_field(self, desc: int, field: int, value: int) -> None:
+         """Set an OpDesc field (DESC.unpack index) of an op already added."""
+@@ -1561,6 +1680,40 @@ class Schedule:
+                     counts[mt] += 1
+         return counts
+ 
++    @staticmethod
++    def split_halves(spm: int, mtiles: int, n_ranges: int) -> list[tuple[int, int]]:
++        """n_ranges stream-K ranges over mtiles M tiles of spm stages, fewer than n_ranges / 2 (a TP rank's input
++        projections, which no split with at most two parts per M tile spreads over every SM: split_aligned): tile t in
++        two halves on the CTA pair 2p, 2p + 1 (p = t * pairs / mtiles: the tiles spread evenly over the pairs), the
++        other SMs' ranges empty."""
++        pairs = n_ranges // 2
++        assert n_ranges % 2 == 0 and mtiles <= pairs and spm >= 2, f"{mtiles} M tiles in halves over {n_ranges} SMs"
++        tile_of_pair = {tile * pairs // mtiles: tile for tile in range(mtiles)}
++        ranges, end = [], 0
++        for pair in range(pairs):
++            tile = tile_of_pair.get(pair)
++            if tile is None:  # (empty ranges at the last end: the stages stay in SM order)
++                ranges += [(end, end), (end, end)]
++            else:
++                start, end = tile * spm, (tile + 1) * spm
++                ranges += [(start, start + spm // 2), (start + spm // 2, end)]
++
++        return ranges + [(end, end)] * (n_ranges - 2 * pairs)
++
++    @staticmethod
++    def scatter(ranges: list[tuple[int, int]], on: list[int], n_ranges: int) -> list[tuple[int, int]]:
++        """The ranges of the SMs on (ascending) among n_ranges SMs, the others' empty (at the previous range's end)."""
++        assert len(ranges) == len(on)
++        out, end = [], 0
++        given = dict(zip(on, ranges, strict=True))
++        for sm in range(n_ranges):
++            if sm in given:
++                out.append(given[sm])
++                end = given[sm][1]
++            else:
++                out.append((end, end))
++        return out
++
+     @classmethod
+     def split_aligned(cls, spm: int, mtiles: int, n_ranges: int) -> list[tuple[int, int]]:
+         """n_ranges stream-K ranges over mtiles M tiles of spm stages with at most two ranges per M tile."""
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/step.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/step.py
+index e9d198e..6d4e63c 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/step.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/step.py
+@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
+ import numpy as np
+ import torch
+ 
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.grid import launch_sms
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.schedule import (
+     ATT_KV_HEADS,
+     ATT_PAGE,
+@@ -20,6 +21,7 @@ from pear.models.qwen3_5.deploy.blackwell.nvfp4.schedule import (
+     Pro,
+     Schedule,
+ )
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp_shapes import TpShapes
+ from pear.utils.logging_utils import get_logger
+ 
+ if TYPE_CHECKING:  # annotations only
+@@ -40,6 +42,7 @@ SR_MPOS = 5
+ SR_RNG = 10
+ SR_SEED = 12
+ SR_NTOK = 15
++SR_STEP_SEQ = 9  # (TP2) the launch's sequence number, the FIN exchange's tag (uint32, never 0, the same on both ranks)
+ SR_GDNT = 32  # OP_GDNT's step words (csrc/gdn_t.cuh GdnStepWord)
+ SR_POS_PTR = 80  # the step's first position on the device (uint64 address of an int32)
+ SR_ATT_BT = 82  # per attention KV cache group its block-table row on the device (uint64 addresses)
+@@ -61,12 +64,25 @@ GS_T, GS_FIRST, GS_PARITY, GS_BLOCK, GS_CONV_OFF, GS_DIRECT = 0, 1, 2, 3, 4, 5
+ GS_C_PTR, GS_POS_PTR, GS_C_HOST, GS_BT = 6, 8, 10, 16
+ GS_MAX_GROUPS = 16  # gdn_t.cuh: the mamba groups' block-table rows the step words hold
+ GS_WORDS = GS_BT + 2 * GS_MAX_GROUPS
+-GDNT_REC_BYTES = 227072  # gdn_t.cuh GTR_BYTES: one copy of a layer's replay record
++GDNT_REC_BYTES = 227072  # gdn_t.cuh GTR_BYTES: one copy of a layer's replay record (the whole model's; gdnt_rec_bytes)
+ RING = 4  # output / record buffers in flight
+ MROPE_SECTIONS = (11, 11, 10)  # Qwen3.5's interleaved M-RoPE (t, h, w) over the first ROTARY_DIM dims
+ ROTARY_DIM = 64
+ GDN_CONV_TAPS = 3  # the conv state's stored inputs (kernel width 4)
+-GDN_HV, GDN_V, GDN_K = 48, 128, 128  # Gated DeltaNet value heads, their dim, the key dim (csrc/gdn_t.cuh)
++GDN_HV, GDN_V, GDN_K = 48, 128, 128  # Gated DeltaNet value heads (the whole model's), their dim, the key dim
++GDN_REC_MAXT = 8  # gdn_t.cuh GT_MAXT: a block's tokens at most
++GDN_REC_SEQ_OFF, GDN_REC_ALIGN = 256, 256  # gdn_t.cuh GTR_SEQ, GTR_BYTES' alignment
++
++
++def gdnt_rec_bytes(shapes: TpShapes) -> int:
++    """gdn_t.cuh GTR_BYTES of the rank's shapes: the header, the record entries of its conv channels (the window and
++    a block's inputs), its heads' b / a per token, rounded up."""
++    seq = GDN_REC_MAXT + GDN_CONV_TAPS
++    nbytes = GDN_REC_SEQ_OFF + seq * shapes.gdn_conv_dim * 2 + GDN_REC_MAXT * 2 * shapes.gdn_v_heads * 2
++    return -(-nbytes // GDN_REC_ALIGN) * GDN_REC_ALIGN
++
++
++assert gdnt_rec_bytes(TpShapes.of(1)) == GDNT_REC_BYTES
+ 
+ 
+ @dataclass
+@@ -180,6 +196,9 @@ class ModelView:
+     book_tensors: dict | None = None
+     # the V2 runner's request states its post_update writes (OP_PREV writes them instead)
+     post_tensors: dict | None = None
++    # vLLM's tensor-parallel ranks: the layers' tensors are this rank's shard of them (tp_shapes.py), the step the
++    # megakernel's build of that shard
++    tp_size: int = 1
+ 
+     @classmethod
+     def from_runner(cls, runner: GPUModelRunner) -> ModelView:
+@@ -266,6 +285,7 @@ class ModelView:
+             aux_layers=tuple(getattr(decoder, "aux_hidden_state_layers", ())),
+             book_tensors=cls.book_tensors_of(runner),
+             post_tensors=cls.post_tensors_of(runner),
++            tp_size=runner.parallel_config.tensor_parallel_size,
+         )
+ 
+     @staticmethod
+@@ -323,16 +343,33 @@ class DecodeStep:
+     SPEC_MIN_ROWS = 2  # a spec step's rows at least: the token and one draft
+     MPOS_WORDS = 3  # the record's M-RoPE positions (t, h, w) from SR_MPOS
+     INT32_BYTES = 4  # of a step record word and of an entry of num_computed
+-    GDN_HEAD_ITEMS = 3  # the core's work items per value head (gdn_t.cuh), each with its part of ssx's sums of squares
+     SEED = 0x5EED  # the sampler's Philox seed is drawn from it
+     SEED_BITS = 62  # the drawn seed's width in bits
+     ACT_SENTINEL = 0xFF  # out_proj's operand bytes until the core's gated RMSNorm writes them (no FP8 code is 0xFF)
+ 
+-    def __init__(self, view: ModelView, device: torch.device, draft: DraftProposal) -> None:
+-        self.num_sms = torch.cuda.get_device_properties(device).multi_processor_count
++    def __init__(
++        self,
++        view: ModelView,
++        device: torch.device,
++        draft: DraftProposal,
++        *,
++        tp: int = 1,
++        rank: int = 0,
++        arena: object = None,
++    ) -> None:
++        # (TP2) tp 2: this rank's shards, the FIN ops' partials exchanged with the peer through the peer arena
++        # (nvfp4/peer.py PeerArena, laid out by schedule.py tp2_layout); every launch then takes a step_seq
++        self.tp, self.rank, self.arena = tp, rank, arena
++        self.step_seq = 0  # TP2: set by the runner before every launch (runner.py)
++        self.num_sms = launch_sms(device)  # (PEAR_NSM: fewer CTAs than SMs, grid.py)
+         assert view.embed.shape[1] == K_NORM, (
+             f"the kernel's RMSNorm prologues are written for a hidden size of {K_NORM}"
+         )
++        # the rank's shapes (the whole model's at tp 1) and the megakernel's build of them (extension.py of_tp)
++        self.shapes = TpShapes.of(view.tp_size)
++        self.ops = getattr(torch.ops, self.shapes.op_namespace)
++        if self.shapes.tp > 1:
++            self.check_shard(view, self.shapes)
+ 
+         # the KV cache groups: those of the attention layers, up to GS_MAX_GROUPS of the Gated DeltaNet layers
+         self.attn_groups = sorted({layer.core.group for layer in view.layers if isinstance(layer.core, AttentionCore)})
+@@ -391,15 +428,41 @@ class DecodeStep:
+         if not view.aux_layers or not all(0 < layer_index <= len(view.layers) for layer_index in view.aux_layers):
+             return f"the draft's aux layers {view.aux_layers}, not of decoder layers 1..{len(view.layers)}"
+ 
+-        # its attention reads kernel blocks of ATT_PAGE tokens
++        # the megakernel's builds: the whole model, a rank of TP2 (tp_shapes.py)
++        if view.tp_size not in (1, 2):
++            return f"tensor parallelism {view.tp_size} (the megakernel is built for 1 or 2 ranks)"
++
++        # its attention reads kernel blocks of ATT_PAGE tokens (the rank's KV heads: TpShapes.att_kv_heads)
++        kv_heads = ATT_KV_HEADS // view.tp_size
+         for layer in view.layers:
+             if isinstance(layer.core, AttentionCore):
+                 shape = tuple(layer.core.kv_cache.shape[1:])
+-                if shape != (ATT_KV_HEADS, ATT_PAGE, ATT_ROW_BYTES // 2):
++                if shape != (kv_heads, ATT_PAGE, ATT_ROW_BYTES // 2):
+                     return f"attention KV cache blocks {shape} (block size {view.block_size})"
+ 
+         return None
+ 
++    @staticmethod
++    def check_shard(view: ModelView, shapes: TpShapes) -> None:
++        """(tp > 1) Assert that the view's layers hold the rank's shard (vLLM's TP sharding: column-parallel qkv,
++        in_proj_qkvz / ba, conv and gate_up rows; row-parallel o_proj, out_proj and down K; norms, embedding, LM head
++        whole), from which the schedule takes its ops' sizes."""
++        for i, layer in enumerate(view.layers):
++            core = layer.core
++            if isinstance(core, AttentionCore):
++                assert core.qkv.weight.shape == (shapes.att_qkv_rows, K_NORM), (i, "qkv", tuple(core.qkv.weight.shape))
++                assert core.o_proj.weight.shape == (K_NORM, shapes.att_out), (i, "o_proj")
++            else:
++                z_rows, conv_dim = shapes.gdn_v_heads * GDN_V, shapes.gdn_conv_dim
++                assert core.conv_weight.shape[0] == conv_dim, (i, "conv1d", tuple(core.conv_weight.shape))
++                assert core.in_proj.weight.shape == (conv_dim + z_rows, K_NORM), (i, "in_proj_qkvz")
++                assert core.ba_weight.shape == (2 * shapes.gdn_v_heads, K_NORM), (i, "in_proj_ba (TP-sharded)")
++                assert core.a_log.numel() == core.dt_bias.numel() == shapes.gdn_v_heads, (i, "A_log / dt_bias")
++                assert core.out_proj.weight.shape == (K_NORM, z_rows), (i, "out_proj")
++            # (NVFP4: two e2m1 codes a byte)
++            assert layer.gate_up.weight.shape == (2 * shapes.mlp_intermediate, K_NORM // 2), (i, "gate_up")
++            assert layer.down.weight.shape == (K_NORM, shapes.mlp_intermediate // 2), (i, "down")
++
+     def launch(
+         self,
+         *,
+@@ -415,13 +478,19 @@ class DecodeStep:
+         book_req: int | None = None,
+         prev_launch: dict[str, int] | None = None,
+         draft_args: Callable[[int], int] | None = None,
++        step_seq: int | None = None,
+     ) -> tuple[torch.Tensor, ...] | None:
+         """Fill the step record's header and launch the step of n_tok tokens at positions pos.., returning with
+         spec_inputs the spec sampler's outputs (spec_outputs), else None (the logits in self.logits[:n_tok])."""
+         # token_ptr: a device int32 tensor of n_tok; spec_inputs: the spec sampler's inputs (the SS_INPUTS addresses,
+         # top_p); book_req: the request's row of V2's request states, whose inputs OP_BOOK writes; prev_launch: the
+-        # previous launched step (its ring slot, rows T, request row, out / post / seq), which OP_PREV completes
++        # previous launched step (its ring slot, rows T, request row, out / post / seq), which OP_PREV completes;
++        # step_seq (TP2): the launch's sequence number, the same on both ranks, strictly increasing, never 0 (the tag of
++        # the exchanged words: a word of an earlier launch never matches, so the slots are never reset)
++        if step_seq is None:  # (integration glue: the runner sets self.step_seq before each TP2 launch)
++            step_seq = self.step_seq if self.tp == 2 else 0
+         assert 1 <= n_tok <= NT
++        assert (0 < step_seq < 2**32) if self.tp == 2 else step_seq == 0, "TP2: a step_seq per launch (TP1: none)"
+         assert spec_inputs is None or n_tok >= self.SPEC_MIN_ROWS
+         assert book_req is None or self.has_book_op
+         assert prev_launch is None or self.has_book_op
+@@ -440,6 +509,8 @@ class DecodeStep:
+         words[SR_SEED], words[SR_SEED + 1] = self.int32(self.seed), self.int32(self.seed >> 32)
+         self.steps += 1
+         words[SR_NTOK] = n_tok
++        if step_seq:
++            words[SR_STEP_SEQ] = self.int32(step_seq)
+ 
+         # (gdn_t.cuh GdnStepWord) this block's T tokens from the request's computed ones (device), the previous block's
+         # committed count (device: committed_ptr, else self.committed_count), each mamba group's block-table row;
+@@ -498,7 +569,7 @@ class DecodeStep:
+             sampler_words[SS_TOP_P : SS_TOP_P + 1].view(np.float32)[0] = spec_inputs["top_p"]
+ 
+         tensors = self.tensors
+-        torch.ops.pear_deploy_blackwell_nvfp4.run(
++        self.ops.run(
+             tensors["instrs"],
+             tensors["sm_off"],
+             tensors["descs"],
+@@ -517,7 +588,7 @@ class DecodeStep:
+ 
+     def build(self, view: ModelView, device: torch.device) -> Schedule:
+         """The schedule of the whole step."""
+-        schedule = Schedule(self.num_sms, device)
++        schedule = Schedule(self.num_sms, device, self.shapes.tp, tp=self.tp, rank=self.rank, arena=self.arena)
+         self.pre_at = None  # where the next GDN layer's replay instructions go: after the previous layer's gate_up
+         record_ptr = self.record.data_ptr()
+         hidden_size = K_NORM
+@@ -680,7 +751,7 @@ class DecodeStep:
+ 
+         # in_proj_qkv (the rows the core reads; its sums as tagged words per K part, its prologue leaving the normed
+         # input for the core's b / a), then in_proj_z on the same B operand: the out_proj polls its outputs as the gate
+-        z_rows = GDN_HV * GDN_V
++        z_rows = self.shapes.gdn_v_heads * GDN_V  # (the rank's)
+         qkvz_weight = qkvz.weight
+         assert qkvz_weight.shape[0] == core.conv_weight.shape[0] + z_rows
+         proj_ctr, proj_desc = schedule.add_gemv(
+@@ -766,31 +837,32 @@ class DecodeStep:
+         assert conv_state.stride(1) == conv_dim and conv_state.stride(2) == 1
+         assert ssm_state[0].is_contiguous(), "a slot's recurrent state [heads][v][k]"
+ 
+-        core_output = torch.zeros(NT, GDN_HV * GDN_V, dtype=torch.bfloat16, device=device)
++        v_heads = self.shapes.gdn_v_heads  # (the rank's)
++        core_output = torch.zeros(NT, v_heads * GDN_V, dtype=torch.bfloat16, device=device)
+         # the core's output as tagged words (gdn_t.cuh ll: a bf16 pair each)
+-        tagged_output = torch.zeros(NT, GDN_HV * GDN_V // 2, dtype=torch.int64, device=device)
++        tagged_output = torch.zeros(NT, v_heads * GDN_V // 2, dtype=torch.int64, device=device)
+         # (the first layer: b / a and the qkvz sums from ops; the later ones: see in_proj)
+         is_first = len(in_proj_outputs) == 2
+         group = self.mamba_groups.index(core.group)
+         # b / a: layer 0's in_proj_ba op; the later layers' from in_proj_qkv's prologue (its sums in smem)
+         ba_source = dict(src_ba=in_proj_outputs[1]) if is_first else dict(ba_w=in_proj_outputs[2], reads_src_words=True)
+         out_proj = core.out_proj
+-        running_state = torch.zeros(GDN_HV, GDN_V, GDN_K, dtype=torch.float32, device=device)
+-        replay_record = torch.zeros(2, GDNT_REC_BYTES, dtype=torch.uint8, device=device)
++        running_state = torch.zeros(v_heads, GDN_V, GDN_K, dtype=torch.float32, device=device)
++        replay_record = torch.zeros(2, gdnt_rec_bytes(self.shapes), dtype=torch.uint8, device=device)
+ 
+         # out_proj's gated RMSNorm in the core's output phase (GT_GNORM) writes out_proj's FP8 operand, 2 copies by
+         # launch parity at 0xFF until written (no code is 0xFF), which out_proj copies (PRO_ACT) without a dependency,
+         # re-polling the bytes still 0xFF; the gate z from in_proj_z's tagged words (layer 0: the qkvz sums)
+-        out_proj_operand = torch.full((2, GDN_HV * CHUNK_B), self.ACT_SENTINEL, dtype=torch.uint8, device=device)
++        out_proj_operand = torch.full((2, v_heads * CHUNK_B), self.ACT_SENTINEL, dtype=torch.uint8, device=device)
+         z_words = None if is_first else schedule.acc[in_proj_outputs[1]]["llw"]
+         # (ssx: the heads' partial sums of squares, exchanged)
+         gated_norm = dict(
+             act=out_proj_operand,
+-            act_stride=GDN_HV * CHUNK_B,
++            act_stride=v_heads * CHUNK_B,
+             nw=core.norm.weight,
+             eps=core.norm.eps,
+             s_in=out_proj.input_scale,
+-            ssx=torch.zeros(GDN_HV * self.GDN_HEAD_ITEMS * NT, dtype=torch.int64, device=device),
++            ssx=torch.zeros(self.shapes.gdn_items * NT, dtype=torch.int64, device=device),
+             zw=z_words,
+             zrs=0 if z_words is None else z_words.numel() // NT,
+         )
+@@ -823,7 +895,7 @@ class DecodeStep:
+             gs=out_proj.input_scale,
+             pro=Pro.ACT,
+             in0=out_proj_operand,
+-            act_stride=GDN_HV * CHUNK_B,
++            act_stride=v_heads * CHUNK_B,
+             is_exact=True,
+             val=True,
+             fin=True,
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/tp2.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/tp2.py
+new file mode 100644
+index 0000000..0db3671
+--- /dev/null
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/tp2.py
+@@ -0,0 +1,134 @@
++from __future__ import annotations
++
++import os
++from dataclasses import dataclass
++from typing import TYPE_CHECKING, Any, ClassVar
++
++import torch
++import torch.distributed as dist
++from vllm.distributed import get_tp_group
++
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.step import Nvfp4Linear
++from pear.models.qwen3_5.deploy.memory_plan import MemoryPlan
++
++if TYPE_CHECKING:  # annotations only
++    from torch.distributed import ProcessGroup
++
++# the tensor parallelism the megakernel's build and its schedule's shapes are for (TP2_CONTRACT.md: PEAR_TP), set in the
++# server's environment for the engine's processes (gpu/b300_tp2.yaml); unset: 1
++TP_ENV = "PEAR_TP"
++# set (1): every TP2 launch first compares its host inputs across the two ranks, raising on a difference that would
++# leave the ranks' FIN polls waiting on each other (bring-up only: a gloo all-gather per launch)
++CHECK_ENV = "PEAR_TP2_CHECK"
++
++
++class TensorParallel:
++    """The engine's tensor parallelism as one worker process sees it: its rank in vLLM's TP group, the group's size, and
++    the collectives of the TP2 setup (once, at the worker's initialize_from_config, in the same order on both ranks)."""
++
++    TP2 = 2  # the tensor parallelism of the megakernel's TP2 build
++
++    def __init__(self, rank: int, size: int, cpu_group: ProcessGroup | None, device_group: ProcessGroup | None):
++        self.rank, self.size = rank, size
++        self.cpu_group, self.device_group = cpu_group, device_group
++        self.is_checked = os.environ.get(CHECK_ENV, "0") == "1"
++
++    @classmethod
++    def of_worker(cls) -> TensorParallel:
++        """vLLM's TP group of this worker process."""
++        group = get_tp_group()
++
++        return cls(group.rank_in_group, group.world_size, group.cpu_group, group.device_group)
++
++    @property
++    def is_output_rank(self) -> bool:
++        """Whether this rank's outputs reach the engine: vLLM's multiprocessing executor reads TP rank 0's alone
++        (MultiprocExecutor._get_output_rank), so the other rank's get_output is never called."""
++        return self.rank == 0
++
++    def gather(self, shard: torch.Tensor, dim: int = 0) -> torch.Tensor:
++        """The ranks' shards concatenated along dim in rank order (vLLM's shards: rank r holds the r-th part)."""
++        if self.size == 1:
++            return shard
++
++        # NCCL moves device memory: a shard in host memory (a UVA view, MemoryPlan's embed) goes through a device copy
++        shard = torch.empty(shard.shape, dtype=shard.dtype, device=self.device()).copy_(shard).movedim(dim, 0)
++        parts = torch.empty((self.size, *shard.shape), dtype=shard.dtype, device=shard.device)
++        # bytes through NCCL whatever the dtype (FP8 block scales, packed e2m1)
++        dist.all_gather_into_tensor(
++            parts.view(torch.uint8), shard.contiguous().view(torch.uint8), group=self.device_group
++        )
++        if dim == 0:  # the parts in rank order are the full tensor's rows
++            return parts.flatten(0, 1)
++
++        return torch.cat(list(parts.movedim(1, dim + 1).unbind(0)), dim=dim).contiguous()
++
++    def check_equal(self, value: Any, what: str) -> None:
++        """Raise unless value (a picklable host value) is the same on every rank."""
++        if self.size == 1:
++            return
++
++        values: list[Any] = [None] * self.size
++        dist.all_gather_object(values, value, group=self.cpu_group)
++        if any(other != values[0] for other in values):
++            raise RuntimeError(f"TP2: the ranks differ in {what}: {values}")
++
++    @staticmethod
++    def device() -> torch.device:
++        """This worker's device."""
++        return torch.device("cuda", torch.cuda.current_device())
++
++
++@dataclass
++class ReplicatedTarget:
++    """TP2: the target's embedding and NVFP4 LM head in full on each rank, which the step and the draft read whole
++    (TP2_CONTRACT.md "REPLICATED"), vLLM's own TP2 layers keeping their vocab-parallel shards.
++
++    The full tensors are all-gathered from vLLM's shards as loaded and processed (ModelOpt's NVFP4 linear method:
++    swizzle_blockscale, pad_nvfp4_weight_for_cutlass), rather than read again from the checkpoint: the processing works
++    per 128 rows (the swizzled scales' atoms [rows / 128][K / 64][32][4][4], each row block contiguous) and the vocab
++    splits into whole row blocks (248320 / 2 = 970 x 128 rows), so the ranks' shards concatenated in rank order are
++    byte for byte the tensors TP1's vLLM holds, whatever the linear backend's layout; the global scales are the
++    checkpoint's per-tensor ones, the same on both ranks."""
++
++    embed: torch.Tensor  # bf16 [vocab, hidden]
++    lm_head: Nvfp4Linear
++    process: ClassVar[ReplicatedTarget | None] = None  # this worker process's (one model runner per process)
++    ROW_BLOCK = 128  # rows of a swizzled block-scale atom
++
++    @classmethod
++    def ensure(cls, target_language_model: torch.nn.Module, tp: TensorParallel) -> ReplicatedTarget:
++        """The process's full target tensors (gathered once: a collective of both ranks, in the same order)."""
++        if cls.process is None:
++            cls.process = cls.gather(target_language_model, tp)
++
++        return cls.process
++
++    @classmethod
++    def gather(cls, target_language_model: torch.nn.Module, tp: TensorParallel) -> ReplicatedTarget:
++        """The full tensors of vLLM's vocab-parallel embedding and LM head."""
++        embed_layer = target_language_model.model.embed_tokens
++        lm_head_layer = target_language_model.lm_head
++        for layer in (embed_layer, lm_head_layer):
++            # whole shards: no padding rows to drop between the ranks' parts
++            assert layer.num_embeddings_per_partition * tp.size == layer.org_vocab_size, (
++                f"a vocab-parallel layer of {layer.org_vocab_size} rows in {tp.size} unpadded shards"
++            )
++        shard = Nvfp4Linear.from_vllm(lm_head_layer)
++        assert shard.weight.shape[0] % cls.ROW_BLOCK == 0 and shard.block_scales.dim() == 2
++        assert shard.block_scales.shape[0] == shard.weight.shape[0], "the LM head's scales without padding rows"
++        tp.check_equal((shard.alpha, shard.input_global_scale_inv), "the LM head's global scales")
++
++        embed = tp.gather(embed_layer.weight)
++        if MemoryPlan.is_embed_on_host():  # the plan's embedding in pinned host memory, the full table there too
++            embed = MemoryPlan.host_view(embed)
++
++        return cls(
++            embed=embed,
++            lm_head=Nvfp4Linear(
++                weight=tp.gather(shard.weight),
++                block_scales=tp.gather(shard.block_scales),
++                alpha=shard.alpha,
++                input_global_scale_inv=shard.input_global_scale_inv,
++            ),
++        )
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/tp_shapes.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/tp_shapes.py
+new file mode 100644
+index 0000000..c3913b1
+--- /dev/null
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/tp_shapes.py
+@@ -0,0 +1,94 @@
++from __future__ import annotations
++
++from dataclasses import dataclass
++
++# the whole model's shapes the megakernel is written for (Qwen3.5 / 3.8 27B; csrc/ and ../common/csrc/tp.cuh)
++ATT_Q_HEADS, ATT_KV_HEADS, ATT_HEAD_DIM = 24, 4, 256  # the full attention's heads (query heads with their gates)
++GDN_K_HEADS, GDN_V_HEADS, GDN_HEAD_DIM = 16, 48, 128  # the Gated DeltaNet's key and value heads
++GDN_ITEMS = 144  # the GDN core's items (gdn_t.cuh GT_ITEMS): value heads x items per head, one per SM
++MLP_INTERMEDIATE = 17408  # the MLP's intermediate size (gate_up's rows per half, down's K)
++ATT_HEAD_QUARTERS = 4  # a query head's quarters of its dims: the combine's items per query head
++OP_NAMESPACE = "pear_deploy_blackwell_nvfp4"  # the TP1 build's ops (extension.py); a TP build's take a suffix
++
++
++@dataclass(frozen=True)
++class TpShapes:
++    """The per-rank shapes of a build of the megakernel and of the schedules it runs: tp 1 the whole model, tp 2 one
++    rank's shard of vLLM's TP2 (column-parallel heads, channels and MLP rows, row-parallel K; the hidden size, the
++    vocabulary and the residual stream whole on every rank). extension.py passes them to the TP build as the -D flags
++    of ../common/csrc/tp.cuh, schedule.py and step.py lower the model with them."""
++
++    tp: int
++    att_q_heads: int
++    att_kv_heads: int
++    gdn_k_heads: int
++    gdn_v_heads: int
++    # the GDN core's items per value head (gdn_t.cuh GT_HEAD_ITEMS: even runs of its 128 state rows): 3, at TP2 6, so
++    # that a rank's 24 heads keep the 144 items (one per SM) of half the rows each
++    gdn_head_items: int
++    # the attention's splits per KV head at most (attention.cuh ATT_MAX_SPLITS): 40 (the combine's blocks fill the
++    # staging buffer); TP2's 2 KV heads take nsm / 2 up to 64 (the combine's m, l in two registers per lane)
++    att_max_splits: int
++
++    @classmethod
++    def of(cls, tp: int) -> TpShapes:
++        """The shapes of a rank of tp (1 or 2)."""
++        assert tp in (1, 2), f"tensor parallelism {tp}: the megakernel is built for 1 or 2 ranks"
++        return cls(
++            tp=tp,
++            att_q_heads=ATT_Q_HEADS // tp,
++            att_kv_heads=ATT_KV_HEADS // tp,
++            gdn_k_heads=GDN_K_HEADS // tp,
++            gdn_v_heads=GDN_V_HEADS // tp,
++            gdn_head_items=GDN_ITEMS * tp // GDN_V_HEADS,
++            att_max_splits=40 if tp == 1 else 64,
++        )
++
++    @property
++    def att_qkv_rows(self) -> int:
++        """The attention's qkv projection rows: the queries with their gates (per head), the keys, the values."""
++        return (2 * self.att_q_heads + 2 * self.att_kv_heads) * ATT_HEAD_DIM  # 14336, TP2 7168
++
++    @property
++    def att_out(self) -> int:
++        """The attention's output per token (the o_proj's K)."""
++        return self.att_q_heads * ATT_HEAD_DIM  # 6144, TP2 3072
++
++    @property
++    def att_combine_items(self) -> int:
++        """The combine's items: (query head, quarter of its dims)."""
++        return self.att_q_heads * ATT_HEAD_QUARTERS  # 96, TP2 48
++
++    @property
++    def gdn_conv_dim(self) -> int:
++        """The GDN's conv channels: q, k (the key heads'), v (the value heads')."""
++        return (2 * self.gdn_k_heads + self.gdn_v_heads) * GDN_HEAD_DIM  # 10240, TP2 5120
++
++    @property
++    def mlp_intermediate(self) -> int:
++        """The MLP's intermediate dims (gate_up's rows per half, down's K)."""
++        return MLP_INTERMEDIATE // self.tp  # 17408, TP2 8704
++
++    @property
++    def gdn_items(self) -> int:
++        """The GDN core's items (gdn.cuh GDN_ITEMS)."""
++        return self.gdn_v_heads * self.gdn_head_items
++
++    @property
++    def op_namespace(self) -> str:
++        """The torch.ops namespace of the build (megakernel.cu MK_OP_NAMESPACE)."""
++        return OP_NAMESPACE if self.tp == 1 else f"{OP_NAMESPACE}_tp{self.tp}"
++
++    def cuda_flags(self) -> tuple[str, ...]:
++        """The build's -D flags (../common/csrc/tp.cuh; none for the whole model: its defaults)."""
++        if self.tp == 1:
++            return ()
++        return (
++            f"-DPEAR_TP={self.tp}",
++            f"-DPEAR_ATT_HQ={self.att_q_heads}",
++            f"-DPEAR_ATT_HKV={self.att_kv_heads}",
++            f"-DPEAR_ATT_MAX_SPLITS={self.att_max_splits}",
++            f"-DPEAR_GDN_H={self.gdn_k_heads}",
++            f"-DPEAR_GDN_HV={self.gdn_v_heads}",
++            f"-DPEAR_GDN_HEAD_ITEMS={self.gdn_head_items}",
++        )
+diff --git a/pear/models/qwen3_5/deploy/memory_plan.py b/pear/models/qwen3_5/deploy/memory_plan.py
+index 69c4367..0e670ba 100644
+--- a/pear/models/qwen3_5/deploy/memory_plan.py
++++ b/pear/models/qwen3_5/deploy/memory_plan.py
+@@ -176,7 +176,19 @@ class MemoryPlan:
+     @classmethod
+     def to_host(cls, parameter: torch.nn.Parameter) -> None:
+         """Move a parameter's storage into pinned host memory, the parameter a UVA view of it."""
+-        host_tensor = torch.empty(parameter.shape, dtype=parameter.dtype, device="cpu", pin_memory=True)
+-        host_tensor.copy_(parameter.data)
++        parameter.data = cls.host_view(parameter.data)
++
++    @classmethod
++    def host_view(cls, tensor: torch.Tensor) -> torch.Tensor:
++        """A UVA view of a pinned host copy of tensor (kept alive with the plan's host tensors)."""
++        host_tensor = torch.empty(tensor.shape, dtype=tensor.dtype, device="cpu", pin_memory=True)
++        host_tensor.copy_(tensor)
+         cls.host_tensors.append(host_tensor)
+-        parameter.data = get_accelerator_view_from_cpu_tensor(host_tensor)
++
++        return get_accelerator_view_from_cpu_tensor(host_tensor)
++
++    @classmethod
++    def is_embed_on_host(cls) -> bool:
++        """Whether this process's plan keeps the target's embedding table in pinned host memory (TP2: its full table,
++        nvfp4/tp2.py ReplicatedTarget, too)."""
++        return "embed" in cls.options()
+diff --git a/pear/models/qwen3_5/gpu_backend.py b/pear/models/qwen3_5/gpu_backend.py
+index 624f359..8d167a6 100644
+--- a/pear/models/qwen3_5/gpu_backend.py
++++ b/pear/models/qwen3_5/gpu_backend.py
+@@ -17,6 +17,8 @@ class VllmGpuBackend(ABC):
+     ARCHITECTURE = "Qwen3_5ForConditionalGeneration"
+     generation: ClassVar[GpuGeneration]  # the GPUs the kernels run on
+     tensor_parallel_size: ClassVar[int]  # the engine's tensor parallelism the kernels are written for
++    # the further tensor parallelisms a backend's kernels have a build of (the decode megakernel's TP2: PEAR_TP=2)
++    other_tensor_parallel_sizes: ClassVar[tuple[int, ...]] = ()
+     model_cls: ClassVar[type]  # the model class the engine builds for ARCHITECTURE
+ 
+     @staticmethod
+@@ -53,8 +55,9 @@ class VllmGpuBackend(ABC):
+             return False, f"its model replaces vLLM's {cls.ARCHITECTURE}, not {architectures}"
+ 
+         tp = vllm_config.parallel_config.tensor_parallel_size
+-        if tp != cls.tensor_parallel_size:
+-            return False, f"its kernels are written for tensor parallelism {cls.tensor_parallel_size}, not {tp}"
++        if tp != cls.tensor_parallel_size and tp not in cls.other_tensor_parallel_sizes:
++            sizes = (cls.tensor_parallel_size, *cls.other_tensor_parallel_sizes)
++            return False, f"its kernels are written for tensor parallelism {' or '.join(map(str, sizes))}, not {tp}"
+ 
+         return True, None
+ 

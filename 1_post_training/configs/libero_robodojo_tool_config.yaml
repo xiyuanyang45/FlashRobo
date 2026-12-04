@@ -1,0 +1,20 @@
+# Modified from mit-han-lab/pear (Apache-2.0) by FlashRobo: examples/models/qwen3_8_27b_pear/train/
+# libero_robodojo_tool_config.yaml with a token budget of LIBERO's own (LIBERO_RESPONSE_BUDGET; the agent loop reads a
+# tool's response_budget for any family), so that LIBERO episodes stop at 64k while RoboDojo's go to 96k.
+# Tool config for actor_rollout_ref.rollout.multi_turn.tool_config_path; OmegaConf resolves its variables.
+tools:
+  - class_name: pear.envs.tool.EnvironmentTool
+    config:
+      type: native
+      env_class: pear.envs.libero.env.LiberoEnv  # the family: its facts and its simulator
+      # its servers: one per slot the rollout machines offer as libero (scripts/start_ray_node.sh)
+      response_budget: ${oc.env:LIBERO_RESPONSE_BUDGET,null}  # its episodes' response tokens, null: the run's MAX_RESPONSE
+      log_dir: ${oc.env:PEAR_LOG_DIR}            # the servers' logs and the tool's call log (the recipe: $RUN/sim)
+  - class_name: pear.envs.tool.EnvironmentTool
+    config:
+      type: native
+      env_class: pear.envs.robodojo.env.RoboDojoEnv  # the family: its facts and its simulator
+      server_n: ${oc.env:ROBODOJO_SERVER_N}         # a GPU of a simulator machine each (train.sh: ROBODOJO_SERVER_N)
+      apps_per_gpu: ${oc.env:ROBODOJO_APPS_PER_GPU,8}  # a server's Apps, an episode each
+      response_budget: ${oc.env:ROBODOJO_RESPONSE_BUDGET,null}  # its episodes' response tokens, null: the run's MAX_RESPONSE
+      log_dir: ${oc.env:PEAR_LOG_DIR}                # the servers' logs and the tool's call log (the recipe: $RUN/sim)

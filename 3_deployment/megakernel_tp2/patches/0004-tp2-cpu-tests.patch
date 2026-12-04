@@ -1,0 +1,78 @@
+FlashRobo: tensor-parallel-2 extension of PEAR's open-source decode megakernel, part 4 of 5.
+Base: https://github.com/mit-han-lab/pear at commit b8dbee6 (Apache License 2.0). These patches modify PEAR's files
+and add new ones; they are distributed under the same license (see ../LICENSE and ../NOTICE).
+Topic: CPU unit tests of the TP2 build flags, per-rank shapes and the split of a rank's input projection.
+Apply in order with ../checkout_pear.sh (git apply; text above the first "diff --git" line is ignored).
+
+diff --git a/tests/models/test_qwen3_5_deploy_kernels_on_cpu.py b/tests/models/test_qwen3_5_deploy_kernels_on_cpu.py
+index 2f0cc7f..a22827e 100644
+--- a/tests/models/test_qwen3_5_deploy_kernels_on_cpu.py
++++ b/tests/models/test_qwen3_5_deploy_kernels_on_cpu.py
+@@ -18,7 +18,10 @@ from pear.models.qwen3_5.deploy.blackwell.gpu_backend import (
+     BlackwellDeployGpuBackend,
+     BlackwellNvfp4DeployGpuBackend,
+ )
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.extension import BlackwellNvfp4Extension, BlackwellNvfp4Tp2Extension
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.schedule import Schedule as Nvfp4Schedule
+ from pear.models.qwen3_5.deploy.blackwell.nvfp4.step import DecodeStep as Nvfp4DecodeStep
++from pear.models.qwen3_5.deploy.blackwell.nvfp4.tp_shapes import TpShapes
+ from pear.models.qwen3_5.deploy.deploy_kernels import Qwen3_5DeployKernels
+ from pear.models.qwen3_5.deploy.gpu_backend import DeployGpuBackend, Nvfp4CheckpointMixin
+ from pear.models.qwen3_5.deploy.memory_plan import MemoryPlan
+@@ -277,6 +280,47 @@ def test_a_paired_ops_split_puts_a_pair_in_at_most_two_parts(total, pair_stages,
+     assert max(parts_of_pair.values()) <= 2
+ 
+ 
++def test_the_gb300_megakernel_has_a_build_of_its_own_ops_for_a_rank_of_tp2():
++    builds = (BlackwellNvfp4Extension, BlackwellNvfp4Tp2Extension)
++
++    assert [BlackwellNvfp4Extension.of_tp(tp) for tp in (1, 2)] == list(builds)
++    assert len({build.OP_NAMESPACE for build in builds}) == len(builds)
++    assert [{flag for flag in build.CUDA_FLAGS if flag.startswith("-DPEAR_")} for build in builds] == [
++        set(),
++        {
++            "-DPEAR_TP=2",
++            "-DPEAR_ATT_HQ=12",
++            "-DPEAR_ATT_HKV=2",
++            "-DPEAR_ATT_MAX_SPLITS=64",
++            "-DPEAR_GDN_H=8",
++            "-DPEAR_GDN_HV=24",
++            "-DPEAR_GDN_HEAD_ITEMS=6",
++        },
++    ]
++
++
++def test_a_rank_of_tp2_holds_half_the_heads_and_the_gdn_cores_144_items():
++    whole, rank = TpShapes.of(1), TpShapes.of(2)
++    sizes = [(s.att_qkv_rows, s.att_out, s.gdn_conv_dim, s.mlp_intermediate) for s in (whole, rank)]
++
++    assert sizes == [(14336, 6144, 10240, 17408), (7168, 3072, 5120, 8704)]
++    assert whole.gdn_items == rank.gdn_items == 144
++    assert rank.att_combine_items == 48
++
++
++@pytest.mark.parametrize("spm, mtiles, sms", [(40, 40, 144), (40, 56, 144), (40, 64, 152), (40, 1, 2)])
++def test_a_ranks_input_projection_puts_each_m_tile_in_two_halves_on_a_cta_pair(spm, mtiles, sms):
++    ranges = Nvfp4Schedule.split_halves(spm, mtiles, sms)
++    active = [(sm, r0, r1) for sm, (r0, r1) in enumerate(ranges) if r1 > r0]
++
++    assert len(ranges) == sms and len(active) == 2 * mtiles
++    assert sorted((r0, r1) for _, r0, r1 in active) == [
++        (tile * spm + half * spm // 2, tile * spm + (half + 1) * spm // 2) for tile in range(mtiles) for half in (0, 1)
++    ]
++    # (a tile's halves on the SMs 2p, 2p + 1)
++    assert all(active[2 * k][0] % 2 == 0 and active[2 * k + 1][0] == active[2 * k][0] + 1 for k in range(mtiles))
++
++
+ def test_the_server_switches_on_the_runner_the_kernels_hook(monkeypatch):
+     monkeypatch.setattr(current_platform, "get_device_capability", lambda device_id=0: GB300)
+     monkeypatch.delenv(DeployGpuBackend.V2_MODEL_RUNNER_ENV, raising=False)
+@@ -370,7 +414,7 @@ class ModelViewStandIn:
+         layers = [types.SimpleNamespace(core=None) for _ in range(cls.LAYERS - 1)]
+         layers.append(types.SimpleNamespace(core=attention))
+ 
+-        return types.SimpleNamespace(layers=layers, aux_layers=aux_layers, block_size=step_module.ATT_PAGE)
++        return types.SimpleNamespace(layers=layers, aux_layers=aux_layers, block_size=step_module.ATT_PAGE, tp_size=1)
+ 
+ 
+ @pytest.mark.parametrize("step_class", [Nvfp4DecodeStep, Bf16DecodeStep], ids=["nvfp4", "bf16"])

@@ -1,0 +1,174 @@
+{
+ "env_class": "pear.envs.robodojo.env.RoboDojoEnv",
+ "data_source": "task_name",
+ "env": [
+  {
+   "task_name": [
+    "general_pickup"
+   ],
+   "layout_set": [
+    0
+   ],
+   "layout_id": [
+    2,
+    4,
+    5,
+    19,
+    24,
+    27,
+    31,
+    34,
+    36,
+    45,
+    48,
+    49
+   ],
+   "config_name": [
+    "arx_x5"
+   ],
+   "random_seed": [
+    0
+   ]
+  },
+  {
+   "task_name": [
+    "general_pickup"
+   ],
+   "layout_set": [
+    1
+   ],
+   "layout_id": [
+    1,
+    10,
+    12,
+    18,
+    22,
+    23,
+    29,
+    32,
+    36,
+    37,
+    40,
+    53
+   ],
+   "config_name": [
+    "arx_x5"
+   ],
+   "random_seed": [
+    0
+   ]
+  },
+  {
+   "task_name": [
+    "general_pickup"
+   ],
+   "layout_set": [
+    2
+   ],
+   "layout_id": [
+    2,
+    3,
+    13,
+    17,
+    23,
+    26,
+    28,
+    32,
+    34,
+    43,
+    44,
+    49
+   ],
+   "config_name": [
+    "arx_x5"
+   ],
+   "random_seed": [
+    0
+   ]
+  },
+  {
+   "task_name": [
+    "align_blocks"
+   ],
+   "layout_set": [
+    0
+   ],
+   "layout_id": [
+    7,
+    8,
+    12,
+    17,
+    18,
+    28,
+    30,
+    35,
+    37,
+    38,
+    48,
+    52
+   ],
+   "config_name": [
+    "arx_x5"
+   ],
+   "random_seed": [
+    0
+   ]
+  },
+  {
+   "task_name": [
+    "align_blocks"
+   ],
+   "layout_set": [
+    1
+   ],
+   "layout_id": [
+    6,
+    18,
+    20,
+    31,
+    37,
+    38,
+    41,
+    42,
+    44,
+    48,
+    49,
+    50
+   ],
+   "config_name": [
+    "arx_x5"
+   ],
+   "random_seed": [
+    0
+   ]
+  },
+  {
+   "task_name": [
+    "align_blocks"
+   ],
+   "layout_set": [
+    2
+   ],
+   "layout_id": [
+    4,
+    6,
+    11,
+    13,
+    20,
+    26,
+    30,
+    34,
+    38,
+    39,
+    44,
+    49
+   ],
+   "config_name": [
+    "arx_x5"
+   ],
+   "random_seed": [
+    0
+   ]
+  }
+ ]
+}

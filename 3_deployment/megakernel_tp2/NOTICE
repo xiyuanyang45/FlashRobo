@@ -1,0 +1,9 @@
+FlashRobo: TP2 extension of PEAR's decode megakernel
+
+The patches in patches/ are a derivative work of PEAR (https://github.com/mit-han-lab/pear, commit b8dbee6),
+Copyright contributors to the PEAR project, licensed under the Apache License, Version 2.0 (LICENSE in this
+directory, copied from PEAR). The decode megakernel, its schedule builder, the in-kernel speculative sampler and the
+fused DFlash draft are PEAR's code. The FlashRobo authors changed PEAR's files and added new ones to run the
+megakernel tensor-parallel on two GPUs; each patch file starts with a note that says what it changes.
+
+Applying the patches to a PEAR checkout gives PEAR's own NOTICE file, which also applies.

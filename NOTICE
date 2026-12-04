@@ -1,0 +1,19 @@
+FlashRobo
+Copyright 2026 the FlashRobo authors
+
+This product includes software derived from PEAR (https://github.com/mit-han-lab/pear), Copyright contributors to the
+PEAR project, licensed under the Apache License, Version 2.0:
+- 1_post_training/3rdparty/patches and evaluation/ change or extend PEAR's training and evaluation code;
+- 3_deployment/megakernel_tp2/patches extend PEAR's open-source decode megakernel
+  (pear/models/qwen3_5/deploy/blackwell/nvfp4) to tensor parallelism over two GPUs.
+Files derived from PEAR keep its license header and state what was changed.
+
+The drafter in 2_multi_token_prediction/ builds on DFlash (https://github.com/z-lab/dflash), licensed under the MIT
+License, and on the DFlash2 drafter from Inco (https://inco.ai/blog/dflash2/). The drafter training and rollout code
+was written by Lingjie Chen (https://github.com/lingjiechen2).
+
+The serving baseline in 3_deployment/sglang/ uses SGLang (https://github.com/sgl-project/sglang), licensed under the
+Apache License, Version 2.0, unmodified.
+
+Third-party code is not vendored: install scripts check out each project at a pinned commit and apply our patches.
+Each project keeps its own license.

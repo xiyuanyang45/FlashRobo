@@ -1,0 +1,98 @@
+FlashRobo: tensor-parallel-2 extension of PEAR's open-source decode megakernel, part 3 of 5.
+Base: https://github.com/mit-han-lab/pear at commit b8dbee6 (Apache License 2.0). These patches modify PEAR's files
+and add new ones; they are distributed under the same license (see ../LICENSE and ../NOTICE).
+Topic: serving recipe. gpu/b300_tp2.yaml (2x B300 over NVLink, tensor parallel 2) and run_server.sh / README
+support for GPU_INDEX naming two GPUs.
+Apply in order with ../checkout_pear.sh (git apply; text above the first "diff --git" line is ignored).
+
+diff --git a/examples/models/qwen3_8_27b_pear/deploy/README.md b/examples/models/qwen3_8_27b_pear/deploy/README.md
+index fae2c84..db43776 100644
+--- a/examples/models/qwen3_8_27b_pear/deploy/README.md
++++ b/examples/models/qwen3_8_27b_pear/deploy/README.md
+@@ -10,6 +10,7 @@ vLLM on one GPU, and `run_station.sh` lets it drive a YAM or an SO-101 robot fro
+ | GB300 | `gb300` | NVFP4 or bf16 | bf16 |
+ | RTX 5090 | `rtx5090` | NVFP4 | FP8 |
+ | RTX PRO 6000 | `rtxpro6000` | NVFP4 | bf16 or FP8 |
++| 2 x B300 (NVLink), tensor parallel 2 | `b300_tp2` | NVFP4 | bf16 |
+ 
+ The model is served with a DFlash draft of it.
+ 
+@@ -27,6 +28,13 @@ bash examples/models/qwen3_8_27b_pear/deploy/run_server.sh           # [engine.k
+ 
+ The server answers at `http://<host>:8000/v1` under the name `qwen3_8_27b`.
+ 
++On two B300s in tensor parallel 2, `GPU_INDEX` names both GPUs (the engine's ranks 0 and 1, in its order):
++
++```bash
++export GPU=b300_tp2 GPU_INDEX=0,1 MODEL=<NVFP4 model dir> DRAFT=<draft dir> RUN=<run dir>
++bash examples/models/qwen3_8_27b_pear/deploy/run_server.sh
++```
++
+ ## Serve through Claude Code
+ 
+ The station can also reach the model through Claude Code, which keeps each task's conversation and compacts it when
+diff --git a/examples/models/qwen3_8_27b_pear/deploy/gpu/b300_tp2.yaml b/examples/models/qwen3_8_27b_pear/deploy/gpu/b300_tp2.yaml
+new file mode 100644
+index 0000000..9494d3b
+--- /dev/null
++++ b/examples/models/qwen3_8_27b_pear/deploy/gpu/b300_tp2.yaml
+@@ -0,0 +1,16 @@
++# @package _global_
++# The deploy server's engine arguments on two B300s (NVLink) in tensor parallel 2, composed as +gpu=b300_tp2, with
++# run_server.sh's GPU_INDEX naming both GPUs (GPU_INDEX=0,1): gb300.yaml's arguments otherwise. Each rank runs the
++# decode megakernel's TP2 build on its shards, the two ranks' partial sums exchanged at the FIN boundaries
++# (pear/models/qwen3_5/deploy/blackwell/nvfp4/tp2.py, peer.py)
++env:
++  PEAR_TP: "2"  # the megakernel's TP2 build and its schedule's per-rank shapes, in every engine process
++  PEAR_NSM: "144"  # a B300's 148 SMs (4 x 37): the schedules split 144 of them
++engine:
++  tensor_parallel_size: 2
++  attention_config: {use_trtllm_attention: true}  # vLLM's TRT-LLM attention kernels
++  # what the engine takes of each GPU: the decode megakernel's and its draft's buffers live outside it
++  gpu_memory_utilization: 0.85
++  # vLLM's TP>1 all-reduce + RMSNorm fusion splits the compile ranges in two, which the piecewise graphs' static-shape
++  # pieces refuse ("Expected exactly one compiled range_entry"); the megakernel does its own exchange anyway
++  compilation_config: {pass_config: {fuse_allreduce_rms: false}}
+diff --git a/examples/models/qwen3_8_27b_pear/deploy/run_server.sh b/examples/models/qwen3_8_27b_pear/deploy/run_server.sh
+index 766527d..4fa0f5b 100644
+--- a/examples/models/qwen3_8_27b_pear/deploy/run_server.sh
++++ b/examples/models/qwen3_8_27b_pear/deploy/run_server.sh
+@@ -5,6 +5,8 @@
+ # arguments are gpu/<GPU>.yaml; extra arguments are Hydra overrides (kernels=null: vLLM's own kernels):
+ #   export WORK_DIR=<work dir> GPU=<gb300 | rtx5090 | rtxpro6000> MODEL=<checkpoint> DRAFT=<DFlash draft> RUN=<run dir>
+ #   bash examples/models/qwen3_8_27b_pear/deploy/run_server.sh [engine.kv_cache_dtype=bfloat16|fp8_e4m3]
++# On two GPUs in tensor parallel 2 (two B300s over NVLink): GPU=b300_tp2 GPU_INDEX=0,1 (GPU_INDEX: both GPUs, the
++# engine's ranks 0 and 1 in its order)
+ set -euo pipefail
+ 
+ RECIPE_DIR=$(cd "$(dirname "$0")" && pwd)
+@@ -13,11 +15,12 @@ ROOT=$(cd "$RECIPE_DIR/../../../.." && pwd)
+ # ---- user-adjustable ----
+ WORK_DIR=${WORK_DIR:?the directory scripts/install.sh built}
+ # the GPU's engine arguments: a file of gpu/
+-GPU=${GPU:?gb300 | rtx5090 | rtxpro6000}
++GPU=${GPU:?gb300 | rtx5090 | rtxpro6000 | b300_tp2}
+ MODEL=${MODEL:?the checkpoint}
+ # the DFlash draft of the model, whose verify steps the megakernels run
+ DRAFT=${DRAFT:?the DFlash draft}
+ RUN=${RUN:?the run directory}
++# the GPU, or the comma-separated GPUs of a tensor-parallel gpu/<GPU>.yaml
+ GPU_INDEX=${GPU_INDEX:-0}
+ PORT=${PORT:-8000}
+ NAME=${NAME:-qwen3_8_27b}
+@@ -29,9 +32,12 @@ LOCAL_DIR=${LOCAL_DIR:-/var/tmp/${USER:-$(id -un)}/pear}
+ # shellcheck source=../../../../scripts/gpu_process_variables.sh
+ source "$ROOT/scripts/gpu_process_variables.sh" "$SERVER_ENV"
+ export CUDA_VISIBLE_DEVICES=$GPU_INDEX
+-# the server starts on the CPUs next to its GPU, so what it allocates lands on their NUMA node
+-BUS=$(nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader -i "$GPU_INDEX" | tr 'A-F' 'a-f')
+-CPUS=$(cat "/sys/bus/pci/devices/${BUS#0000}/local_cpulist")
++# the server starts on the CPUs next to its GPUs (each GPU's, joined), so what it allocates lands on their NUMA nodes
++CPUS=
++for INDEX in ${GPU_INDEX//,/ }; do
++  BUS=$(nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader -i "$INDEX" | tr 'A-F' 'a-f')
++  CPUS=${CPUS:+$CPUS,}$(cat "/sys/bus/pci/devices/${BUS#0000}/local_cpulist")
++done
+ START_TIME=$(date -u +%Y%m%dT%H%M%SZ)
+ 
+ exec taskset -c "$CPUS" python -m pear.deploy.server.main --config-dir "$RECIPE_DIR" +qwen3_5=deploy "+gpu=$GPU" \

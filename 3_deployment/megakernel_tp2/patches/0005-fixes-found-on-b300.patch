@@ -1,0 +1,84 @@
+FlashRobo: tensor-parallel-2 extension of PEAR's open-source decode megakernel, part 5 of 5.
+Base: https://github.com/mit-han-lab/pear at commit b8dbee6 (Apache License 2.0). These patches modify PEAR's files
+and add new ones; they are distributed under the same license (see ../LICENSE and ../NOTICE).
+Topic: three bugs found when running on 2x B300 (applies on top of parts 1-4).
+ 1. megakernel.cu epilogue_gemv: an empty in_z (PRO_COPY_B) instruction waited for a B-ready tag that only PRO_ACT
+    prologues publish, so the launch hung. split_seg leaves such empty instructions with 148 CTAs (TP1) and in the
+    TP2 build; the fix skips the wait only for an empty PRO_COPY_B instruction (TP2's empty in_proj_qkv ones need it).
+ 2. schedule.py add_attn: the attention combine items must sit on SMs that also run a split (the combine reads the
+    gate before its dependency wait). In TP2, kv_heads * n_splits < nsm, so combines on the last SMs read the qkv sums
+    mid-accumulation (wrong outputs on 4 query heads per rank). TP1 placement is unchanged (n == nsm).
+ 3. runner.py copy_slot: with vLLM's multiprocessing executor, get_output runs on another thread and stream; the copy
+    of the sampled tokens to the host ring now waits for the launch that writes them.
+Apply in order with ../checkout_pear.sh (git apply; text above the first "diff --git" line is ignored).
+
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu
+index 7fd25cd..1513cc9 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/csrc/megakernel.cu
+@@ -1325,7 +1325,10 @@ __device__ void epilogue_gemv(const Instr& in, const OpDesc& d, const Smem& sm,
+   // first accumulator; the twin (in_proj_z, the same boundary) keeps in_proj_qkv's
+   const uint32_t pfs = smem_u32(shared_b_sm(sm)) + SHARED_B_SM_BYTES + q * NT * 4;
+   const bool has_factors = d.shared_b_ext && shared_b_erstd(d.shared_b_ext);
+-  if (__builtin_expect(has_factors, 0) && !(in.aux & AUX_TWIN)) {
++  // (148-SM GPUs: split_seg leaves trailing in_z instructions empty, which mark_twin skips: an empty PRO_COPY_B one
++  // computes no factors, as its prologue publishes no B-ready tag; an empty PRO_ACT one (TP2 in_proj_qkv) still does:
++  // its prologue's pro_ba_pub waits for them, BA_WITHOUT_STAGES)
++  if (__builtin_expect(has_factors, 0) && !(in.aux & AUX_TWIN) && !(d.pro == PRO_COPY_B && in.r0 >= in.r1)) {
+     const uint32_t tag = shared_b_tag(ii, epoch);
+     shared_b_wait_tag(shared_b_ready_slot(sm, ii), tag);
+     shared_b_factors(d.shared_b_ext, lane, epoch, T, pfs);
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py
+index dad6576..2b7cfa6 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/runner.py
+@@ -215,6 +215,10 @@ class LaunchedOutput(AsyncOutput):
+             for req_id, logprobs in model_runner_output.prompt_logprobs_dict.items()
+         }
+         self.copy_event = torch.cuda.Event(blocking=True)  # recorded by copy_slot only
++        # the launch's completion on its stream (TP2: vLLM's multiprocessing worker calls get_output at once, on another
++        # thread and stream, before the next launch's OP_PREV: copy_slot's copy must wait for this launch's sampler)
++        self.launch_event = torch.cuda.Event()
++        self.launch_event.record()
+ 
+     def get_output(self) -> ModelRunnerOutput:
+         if self.seq is None or not DecodeLaunch.ops.wait_flag(
+@@ -226,10 +230,12 @@ class LaunchedOutput(AsyncOutput):
+ 
+     def copy_slot(self) -> None:
+         """Copy the ring slot's outputs into the host ring on the current stream."""
++        torch.cuda.current_stream().wait_event(self.launch_event)  # (ordered after the launch that writes the slot)
+         for k in SS_HOST:
+             self.step.ss_host[k][self.slot].copy_(self.step.ss_ring[k][self.slot], non_blocking=True)
+         self.is_copied = True
+         self.copy_event.record()
++        self.copy_event.synchronize()  # (the host ring's views read right after)
+ 
+ 
+ class DecodeLaunch:
+diff --git a/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py b/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py
+index 25df792..cd9f28b 100644
+--- a/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py
++++ b/pear/models/qwen3_5/deploy/blackwell/nvfp4/schedule.py
+@@ -759,7 +759,9 @@ class Schedule:
+         # a dry copy of each combine item before the split on its SM (no dependency, no counter): the combine's code is
+         # warmed while the prologue warps wait for the qkv projection
+         for i in range(n_combine):
+-            sm = (self.nsm - 1 - i) % self.nsm
++            # (on an SM with a split before it: the combine loads the gate before its wait, the qkv projection waited
++            # for by that SM's split; TP2's kv_heads * n_splits < nsm leave the last SMs without one)
++            sm = (n - 1 - i) % self.nsm
+             self.sm_instrs[sm].append(INSTR.pack(Op.ATTN_COMBINE, desc, NO_CTR, NO_CTR, i, 0, i, AUX_DRY, 0, 0))
+         for i in range(n):
+             self.sm_instrs[i % self.nsm].append(INSTR.pack(Op.ATTN, desc, dep, c_split, i, 0, i, zero_aux, 0, 0))
+@@ -767,7 +769,9 @@ class Schedule:
+         c_comb = self.new_counter(2 * n_combine)
+         self.act_of_ctr[c_comb] = act
+         for i in range(n_combine):
+-            sm = (self.nsm - 1 - i) % self.nsm
++            # (on an SM with a split before it: the combine loads the gate before its wait, the qkv projection waited
++            # for by that SM's split; TP2's kv_heads * n_splits < nsm leave the last SMs without one)
++            sm = (n - 1 - i) % self.nsm
+             self.sm_instrs[sm].append(INSTR.pack(Op.ATTN_COMBINE, desc, c_split, c_comb, i, 0, i, 0, 0, 0))
+ 
+         return c_comb
