@@ -63,11 +63,11 @@
     // user 12-03: three bars so both speed-ups are visible: PEAR without acceleration (BF16, no draft model, no custom
     // kernels: the speed that the measured factors 3.5x and 1.7x imply), PEAR's published deployment, FlashRobo
     const r = D.round, rows = [
-      { m: 'PEAR', parts: [r.pear_tok / r.raw_tps, r.exec], k: 'pear' },
-      { m: 'PEAR, accelerated', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
-      { m: 'FlashRobo', parts: [r.ours_tok / r.ours_tps, r.exec], k: 'ours' }];
+      { m: 'Qwen3.8-27B (PEAR)', parts: [r.pear_tok / r.raw_tps, r.exec], k: 'pear' },
+      { m: 'Qwen3.8-27B (PEAR), accelerated', parts: [r.pear_tok / r.pear_tps, r.exec], k: 'pear' },
+      { m: 'FlashRobo-27B', parts: [r.ours_tok / r.ours_tps, r.exec], k: 'ours' }];
     const think = rows.map(q => q.parts[0]);
-    const w = W(host, 640), left = 205, right = 150, h = 190, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
+    const w = W(host, 640), left = 270, right = 150, h = 190, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
     xAxis(svg, left, w - right, 150, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds per decision round (lower is better)');
     const names = ['thinking', 'executing the move'];
     rows.forEach((row, i) => {
@@ -79,10 +79,14 @@
         svg.tipOn(rc, `<b>${row.m}</b> · ${names[j]}: ${f2(p)} s`); a += p;
       });
       const t = el('text', { x: x(a) + 8, y: y + 17, class: 'val' }, svg, f1(a) + ' s');
-      if (i === 2) el('text', { x: x(a) + 58, y: y + 17, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg,
-        `${Math.round(think[0] / think[2])}× less than PEAR; ${f1(think[1] / think[2])}× less than PEAR, accelerated`);
+      if (i === 2) {  // the speed-ups; wrapped onto two lines when one does not fit (narrow screens)
+        const s1 = `${Math.round(think[0] / think[2])}× less than PEAR;`, s2 = `${f1(think[1] / think[2])}× less than PEAR, accelerated`;
+        const g = el('text', { x: x(a) + 58, y: y + 17, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, s1 + ' ' + s2);
+        if (x(a) + 58 + (g.getComputedTextLength() || 0) > w - 6) { g.remove();
+          el('text', { x: x(a) + 58, y: y + 9, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, s1);
+          el('text', { x: x(a) + 58, y: y + 26, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, s2); } }
     });
-    keyTR(svg, host, w, 15, [['PEAR thinking', C.pear, 'box'], ['FlashRobo thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
+    keyTR(svg, host, w, 15, [['Qwen3.8-27B (PEAR) thinking', C.pear, 'box'], ['FlashRobo-27B thinking', C.ours, 'box'], ['execution', '#d9dbde', 'box']]);
   };
 
   // legend row: [[label, colour, 'dot' | 'box']]
