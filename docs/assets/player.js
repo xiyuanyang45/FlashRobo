@@ -94,7 +94,7 @@
       if (n !== this.chars) { this.text.textContent = tr.think.slice(0, n); this.text.scrollTop = this.text.scrollHeight; this.chars = n; }
       this.json.classList.toggle('on', t >= x.t1);
       this.rbar.style.width = (100 * (tr.tokens ? g / tr.tokens : 1)) + '%';
-      this.tps.textContent = int(v);
+      this.tps.textContent = (this.e.tpsPrefix || '') + int(v);  // e.tpsPrefix '~': an approximate replay speed (comparison page)
       // the cameras: turn k's observation (video frame base) while it thinks, then its motion frames at the
       // simulator's control rate (this.ctrlHz); the videos play by themselves through a motion and are only re-aimed when they drift
       const HZ = this.ctrlHz, fi = (!tr.nm || t < x.t1) ? tr.base : tr.base + 1 + Math.min(tr.nm - 1, Math.floor((t - x.t1) * HZ));
@@ -114,6 +114,7 @@
   }
 
   const cards = [];
+  window.PLAYER_CARDS = cards;  // the comparison page restarts a pair of cards together when its model toggle switches
   // Every camera video is downloaded whole before anything plays (a slow network then never stalls a card mid-motion):
   // fetched into memory with a progress bar (#demo-loader), handed to its <video> as a blob URL, and all cards start
   // together once every video has decoded its first frame. Without fetch (file:// pages) the videos load by src.
