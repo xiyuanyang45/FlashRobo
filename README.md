@@ -94,7 +94,7 @@ Full results and comparisons: [Section 2.1 of the project page](https://xiyuanya
 | Decoding speed per request, prompts up to 16k (prefill excluded) | 1,012–1,160 tokens/s |
 | Decoding speed per request, whole episodes (prompts up to 64k) | 803–880 tokens/s |
 | Time per decoding step (draft + verify) | 4.6 ms |
-| Accepted tokens per verification step | 4.06 |
+| Accepted tokens per verification step | 3.88 |
 
 All results are in simulation. Success rates come from the BF16 checkpoint, at generation budgets of 64k, 128k and 256k
 tokens per episode ([`evaluation/`](evaluation/)).
