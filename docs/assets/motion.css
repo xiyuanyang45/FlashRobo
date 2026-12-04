@@ -1,0 +1,53 @@
+/* motion.css (user 12-04): motion and hover layer over the article design.
+   - cards, tiles and headings rise and fade in once when they scroll into view (motion.js adds .rv / .in)
+   - the component under the cursor lifts, gets a soft shadow and an orange radial glow that follows the cursor (.fx, .glow)
+   - in a chart, the mark or row under the cursor stays at full strength and the other marks fade (charts.js .mk / .hot)
+   - the headline numbers count up once, a thin orange bar at the top shows the reading progress, the tagline accent
+     gets one light sweep on load
+   Hover effects only on devices with a fine pointer; every motion is off with prefers-reduced-motion. */
+:root{--lift-shadow:0 10px 22px -16px rgba(21,23,26,.28);--glow:rgba(255,90,31,.07)}  /* user 12-04: lighter shadow and glow */
+
+/* glow that follows the cursor: a pseudo-element under the content, inside the card's own stacking context */
+.glow{position:relative;isolation:isolate}
+.glow::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;opacity:0;
+  background:radial-gradient(480px circle at var(--mx,50%) var(--my,50%),var(--glow),transparent 62%);transition:opacity .3s ease}
+.pnode.p1.glow::before,.pnode.p2.glow::before,.pnode.p3.glow::before{background:radial-gradient(360px circle at var(--mx,50%) var(--my,50%),rgba(255,90,31,.16),transparent 62%)}
+
+/* chart marks: the one under the cursor stays, the others fade */
+.chart svg .mk{transition:opacity .18s ease}
+.chart svg.hov .mk:not(.hot){opacity:.3}
+.tip{box-shadow:0 8px 20px -12px rgba(0,0,0,.35)}
+
+/* reading progress */
+.progress{position:fixed;top:0;left:0;right:0;height:3px;background:var(--org);transform-origin:0 50%;transform:scaleX(0);z-index:20;pointer-events:none}
+
+.tiles b{font-variant-numeric:tabular-nums}
+
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+  .fx{transition:transform .28s cubic-bezier(.2,.7,.2,1),box-shadow .28s ease,border-color .28s ease}
+  .fx:hover{transform:translateY(-2px);box-shadow:var(--lift-shadow)}
+  .card.fx:hover{transform:none;box-shadow:none}  /* figure cards: only the faint glow */
+  .tiles>.fx:hover,.four>.fx:hover{border-color:var(--org)}
+  .glow:hover::before{opacity:1}
+  .fx-btn{transition:transform .2s cubic-bezier(.2,.7,.2,1),box-shadow .2s ease,background-color .2s ease,color .2s ease}
+  .fx-btn:hover{transform:translateY(-1px);box-shadow:0 6px 14px -9px rgba(255,90,31,.55)}
+}
+
+@media (prefers-reduced-motion:no-preference){
+  .rv{opacity:0;transform:translateY(22px);transition:opacity .65s ease var(--d,0s),transform .65s cubic-bezier(.2,.7,.2,1) var(--d,0s)}
+  .rv.in{opacity:1;transform:none}
+  .tagline em{background:linear-gradient(100deg,var(--org) 0%,var(--org) 42%,#ffc2a3 50%,var(--org) 58%,var(--org) 100%);background-size:250% 100%;
+    -webkit-background-clip:text;background-clip:text;color:transparent;animation:fx-sweep 2.4s .5s cubic-bezier(.4,0,.2,1) 1 both}
+}
+/* chart intro (charts.js intro): marks grow from their base, dots from their centre, lines along their length; labels after */
+.chart svg .ih{transform-box:fill-box;transform-origin:0 50%}
+.chart svg .iv{transform-box:fill-box;transform-origin:50% 100%}
+.chart svg .ic{transform-box:fill-box;transform-origin:50% 50%}
+.chart svg.pre .ih{transform:scaleX(0)} .chart svg.pre .iv{transform:scaleY(0)} .chart svg.pre .ic{transform:scale(0)}
+.chart svg.pre text.val{opacity:0}
+.chart svg .il{stroke-dasharray:1;stroke-dashoffset:0} .chart svg.pre .il{stroke-dashoffset:1}
+.chart svg.go .ih,.chart svg.go .iv{transition:transform .8s cubic-bezier(.2,.7,.2,1) var(--dl,0s),opacity .18s ease}
+.chart svg.go .ic{transition:transform .5s cubic-bezier(.3,1.4,.5,1) var(--dl,0s),opacity .18s ease}
+.chart svg.go text.val{transition:opacity .45s ease var(--dl,.45s)}
+.chart svg.go .il{transition:stroke-dashoffset 1.2s ease .2s}
+@keyframes fx-sweep{from{background-position:100% 0}to{background-position:0 0}}

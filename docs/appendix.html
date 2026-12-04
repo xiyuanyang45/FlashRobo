@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>FlashRobo appendix</title><link rel="stylesheet" href="assets/fonts/t5.css"><link rel="stylesheet" href="assets/player.css"><style>
+<title>FlashRobo appendix</title><link rel="stylesheet" href="assets/fonts/t5.css"><link rel="stylesheet" href="assets/player.css"><link rel="stylesheet" href="assets/motion.css"><style>
 :root{--ink:#15171a;--bg:#fff;--fg:var(--ink);--mut:#5c5c5c;--org:#ff5a1f;
 --task-font:700 18px/1.25 'Space Grotesk',sans-serif;--task-fg:var(--ink);--mono:'JetBrains Mono',monospace;
 --card-bg:var(--ink);--card-fg:#f2f2f2;--radius:22px;--pad:12px;
@@ -218,4 +218,4 @@ h1.brand{line-height:0;margin-bottom:calc(12px - .19em)}h1.brand img{display:blo
     t.style.fontSize = '40px'; const n = t.getBoundingClientRect().width; if (n) t.style.fontSize = (40 * w / n) + 'px'; };
   fit(); window.addEventListener('resize', fit); if (document.fonts) document.fonts.ready.then(fit); })();
 document.addEventListener('DOMContentLoaded', () => { const hz = Object.values(window.EPS || {}).filter(e => (!e.suite || e.suite.startsWith('LIBERO')) && !/^cmp_/.test(e.id || '')).map(e => window.epStats(e).avg);
-  document.querySelectorAll('[data-fact="hz"]').forEach(x => { x.textContent = hz.length ? Math.min(...hz).toFixed(1) + '–' + Math.max(...hz).toFixed(1) : ''; }); });</script></body></html>
+  document.querySelectorAll('[data-fact="hz"]').forEach(x => { x.textContent = hz.length ? Math.min(...hz).toFixed(1) + '–' + Math.max(...hz).toFixed(1) : ''; }); });</script><script src="assets/motion.js"></script></body></html>

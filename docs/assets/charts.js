@@ -42,11 +42,13 @@
     host.innerHTML = '';
     const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, role: 'img' }, host); svg._w = w; svg._h = h;
     const tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
+    // user 12-04: the mark under the cursor stays at full strength, the chart's other marks fade (motion.css .hov / .mk / .hot)
     svg.tipOn = (node, html) => {
-      node.style.cursor = 'default';
+      node.style.cursor = 'default'; node.classList.add('mk');
+      node.addEventListener('mouseenter', () => { svg.classList.add('hov'); node.classList.add('hot'); });
       node.addEventListener('mousemove', ev => { const r = host.getBoundingClientRect(); tip.innerHTML = html; tip.style.opacity = 1;
         tip.style.left = Math.min(r.width - 200, ev.clientX - r.left + 12) + 'px'; tip.style.top = (ev.clientY - r.top + 12) + 'px'; });
-      node.addEventListener('mouseleave', () => { tip.style.opacity = 0; });
+      node.addEventListener('mouseleave', () => { tip.style.opacity = 0; svg.classList.remove('hov'); node.classList.remove('hot'); });
     };
     return svg;
   }
@@ -178,34 +180,54 @@
     const kh = y + 14; g.setAttribute('transform', `translate(0,${kh})`); setH(svg, svg._h + kh); svg._key = null;
   }
 
-  // Fig 2: tokens per episode, PEAR-27B -> FlashRobo-27B, one row per benchmark; only the token ratio is labelled (user 12-03)
+  // Fig 2 (user 12-04): per benchmark a grey PEAR-27B bar over an orange FlashRobo-27B bar on an axis from 0, so the bar
+  // length is the token count and the length ratio is the token ratio; an arrow above the bars runs from PEAR's end to
+  // ours, labelled with the relative (−42%) and the absolute (−16.2k tokens) reduction. Our bar starts at PEAR's length
+  // and shrinks to its value when the figure scrolls into view and on every budget switch (end state at once with
+  // reduced motion, and on redraws after it has played).
   R['f-tok'] = (host, budget = '128k') => {
-    const T = D.tok[budget], ids = ['libero', 'dojo', 'pro', 'lab'], ph = PH();
-    // phone: the benchmark name and the token ratio on a line above its dots
-    const w = W(host, 640), left = ph ? L0 : 130, right = ph ? 14 : 140, rh = ph ? 58 : 46, top = ph ? 4 : 34, h = top + ids.length * rh + 44;  // room for "0.74× tokens"
-    // adaptive axis (user 12-03): from the 10k below the smallest value to the 10k above the largest
-    const vals = ids.flatMap(id => T[id]), step = (Math.max(...vals) - Math.min(...vals) > 90 || w < 900) ? 20 : 10;
-    const lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10), hi = lo + Math.ceil((Math.max(...vals) - lo) / step) * step;
-    const x = scale(lo, hi, left, w - right), svg = frame(host, w, h), ticks = [];
-    for (let v = lo; v <= hi + 1e-9; v += step) ticks.push({ v, p: (v - lo) / (hi - lo) });
-    const nl = xAxis(svg, left, w - right, top + ids.length * rh, ticks, v => v + 'k', 'average generated tokens per episode (lower is better)');
+    const T = D.tok[budget], ids = ['libero', 'dojo', 'pro', 'lab'], ph = PH(), bh = 14;
+    // phone: the benchmark name and the reduction on a line above the arrow and the bars
+    const w = W(host, 640), left = ph ? L0 : 130, right = ph ? 62 : 190, rh = ph ? 84 : 68, top = ph ? 4 : 40, h = top + ids.length * rh + 40;
+    const vmax = Math.max(...ids.flatMap(id => T[id])), step = [10, 20, 25, 50].find(s => vmax / s <= 5) || 50, hi = Math.ceil(vmax / step) * step;
+    const x = scale(0, hi, left, w - right), svg = frame(host, w, h), ticks = [];
+    for (let v = 0; v <= hi + 1e-9; v += step) ticks.push({ v, p: v / hi });
+    const nl = xAxis(svg, left, w - right, top + ids.length * rh, ticks, v => v ? v + 'k' : '0', 'average generated tokens per episode (lower is better)');
     if (ph) setH(svg, h + (nl - 1) * 14);
-    keyTR(svg, host, w, 21, [[OURS, C.ours, 'dot'], [PEARN, C.pear, 'dot']]);
-    ids.forEach((id, i) => {
-      const b = BN[id], y = top + i * rh + (ph ? 40 : 20), [tp, to] = T[id];
-      if (ph) { el('rect', { x: 0, y: y - 37, width: 6, height: 48, rx: 3, fill: C[b.scen] }, svg); el('text', { x: 14, y: y - 18, class: 'lab' }, svg, b.name);
-        el('text', { x: w, y: y - 18, 'text-anchor': 'end', class: 'val', fill: '#15803d', 'font-size': 14 }, svg, `${(to / tp).toFixed(2)}× tokens`).style.fontWeight = '800'; }
-      else { el('rect', { x: 0, y: y - 11, width: 6, height: 22, rx: 3, fill: C[b.scen] }, svg);
-      el('text', { x: 14, y: y + 4, class: 'lab' }, svg, b.name); }
-      // arrow from PEAR's dot to ours, the head just outside the orange dot
-      el('line', { x1: x(tp) - 9, x2: x(to) + 13, y1: y, y2: y, stroke: '#9aa0a6', 'stroke-width': 2 }, svg);
-      el('path', { d: `M${x(to) + 19},${y - 6} L${x(to) + 11},${y} L${x(to) + 19},${y + 6}`, fill: 'none', stroke: '#9aa0a6', 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
-      const p = el('circle', { cx: x(tp), cy: y, r: 7, fill: C.pear, stroke: '#fff', 'stroke-width': 2 }, svg);
-      const o = el('circle', { cx: x(to), cy: y, r: 7, fill: C.ours, stroke: '#fff', 'stroke-width': 2 }, svg);
-      svg.tipOn(p, `<b>${PEARN}</b> · ${b.name}<br>${f1(tp)}k tokens per episode`);
-      svg.tipOn(o, `<b>${OURS}</b> · ${b.name}<br>${f1(to)}k tokens per episode`);
-      if (!ph) el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: '#15803d', 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`).style.fontWeight = '800';
+    keyTR(svg, host, w, 21, [[PEARN, C.pear, 'box'], [OURS, C.ours, 'box']]);
+    const sets = ids.map((id, i) => {
+      const g = el('g', {}, svg), b = BN[id], [tp, to] = T[id], yt = top + i * rh, ya = yt + (ph ? 30 : 10), yp = ya + 8, yo = yp + bh + 4;  // arrow, PEAR bar, our bar
+      el('rect', { x: 0, y: yt + (ph ? 0 : 2), width: w, height: rh - 6, fill: 'transparent' }, g);  // the whole row band takes the cursor
+      if (ph) { el('rect', { x: 0, y: yt + 2, width: 6, height: rh - 16, rx: 3, fill: C[b.scen] }, g); el('text', { x: 14, y: yt + 15, class: 'lab' }, g, b.name); }
+      else { el('rect', { x: 0, y: yp - 2, width: 6, height: 2 * bh + 8, rx: 3, fill: C[b.scen] }, g); el('text', { x: 14, y: yp + bh + 6, class: 'lab' }, g, b.name); }
+      const pb = el('rect', { x: left, y: yp, width: Math.max(2, x(tp) - left), height: bh, rx: 3, fill: C.pear }, g);
+      el('text', { x: x(tp) + 6, y: yp + 11, class: 'val' }, g, f1(tp) + 'k');
+      const ob = el('rect', { x: left, y: yo, width: 2, height: bh, rx: 3, fill: C.ours }, g), ov = el('text', { x: left, y: yo + 11, class: 'val' }, g, '');
+      // user 12-04: the whole row is one mark (the other rows fade under the cursor)
+      svg.tipOn(g, `<b>${b.name}</b> · ${budget} budget<br>${PEARN}: ${f1(tp)}k tokens per episode<br>${OURS}: ${f1(to)}k (${(to / tp).toFixed(2)}×; −${Math.round((tp - to) / tp * 100)}%, −${f1(tp - to)}k tokens)`);
+      el('line', { x1: x(tp), x2: x(tp), y1: ya - 6, y2: yp, stroke: C.pear, 'stroke-width': 1 }, g);  // PEAR's end, up to the arrow's tail
+      const gd = el('line', { y1: ya, y2: yo, stroke: C.ours, 'stroke-width': 1, 'stroke-dasharray': '2 3' }, g);  // our end, down from the head
+      const ar = el('line', { x1: x(tp), y1: ya, y2: ya, stroke: C.ours, 'stroke-width': 2.5, 'stroke-linecap': 'round' }, g), hd = el('path', { fill: C.ours }, g);
+      const dl = el('text', ph ? { x: w, y: yt + 15, 'text-anchor': 'end' } : { x: x(tp) + 10, y: ya + 5 }, g);
+      const dp = el('tspan', { class: 'val' }, dl), ds = el('tspan', { class: 'val', dx: 6 }, dl);
+      dp.style.cssText = 'fill:#15803d;font-size:15px;font-weight:800'; ds.style.cssText = `fill:${C.mut};font-weight:600`;
+      return p => { const cur = tp - (tp - to) * p, xe = x(cur), sv = tp - cur, show = x(tp) - xe > 14 ? 1 : 0;
+        ob.setAttribute('width', Math.max(2, xe - left)); ov.setAttribute('x', xe + 6); ov.textContent = f1(cur) + 'k';
+        gd.setAttribute('x1', xe); gd.setAttribute('x2', xe); ar.setAttribute('x2', xe + 7); hd.setAttribute('d', `M${xe},${ya} l8,-5 l0,10 z`);
+        [ar, hd, gd].forEach(e => { e.style.opacity = show; });
+        dp.textContent = `−${Math.round(sv / tp * 100)}%`; ds.textContent = `−${f1(sv)}k tokens`; dl.style.opacity = Math.min(1, p * 1.5); };
     });
+    const all = p => sets.forEach(s => s(p));
+    if (host._tokObs) { host._tokObs.disconnect(); host._tokObs = null; }
+    cancelAnimationFrame(host._tokRaf || 0);
+    const play = () => { host._tokShown = budget; let t0 = null;
+      const step = ts => { if (t0 === null) t0 = ts; const t = Math.min(1, Math.max(0, (ts - t0 - 150) / 900)); all(1 - Math.pow(1 - t, 3)); if (t < 1) host._tokRaf = requestAnimationFrame(step); };
+      host._tokRaf = requestAnimationFrame(step); };
+    if (host._tokShown === budget || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { host._tokShown = budget; return all(1); }
+    all(0);
+    if (host._tokShown || !('IntersectionObserver' in window)) return play();  // a budget switch plays at once
+    host._tokObs = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { host._tokObs.disconnect(); host._tokObs = null; play(); } }, { threshold: 0.5 });
+    host._tokObs.observe(host);
   };
 
   // Fig 3: success rate, grouped bars per benchmark (PEAR-27B grey, FlashRobo-27B orange), budget toggle (user 12-03: bars, not lines)
@@ -443,12 +465,34 @@
     t.innerHTML = h + '</table>';
   }
 
+  // user 12-04 (second round): the marks of a chart grow in once when it scrolls into view: bars from their base, dots
+  // from their centre, lines along their length, value labels after the marks (motion.css .pre / .go); a budget switch
+  // plays it again. Fig 2 has its own animation; no motion with prefers-reduced-motion.
+  const STILL = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let introIO = null;
+  function intro(host) {
+    if (STILL || host._introDone || host.dataset.chart === 'f-tok' || !('IntersectionObserver' in window)) return;
+    const svg = host.querySelector(':scope > svg'); if (!svg) return;
+    const marks = Array.from(svg.querySelectorAll('.mk')).filter(m => m.tagName !== 'g'), gap = Math.min(0.06, 0.6 / Math.max(1, marks.length));
+    marks.forEach((m, i) => {
+      if (m.tagName === 'rect') m.classList.add(+m.getAttribute('width') >= +m.getAttribute('height') ? 'ih' : 'iv');
+      else if (m.tagName === 'circle') m.classList.add('ic');
+      m.style.setProperty('--dl', (i * gap).toFixed(3) + 's'); });
+    svg.querySelectorAll('polyline').forEach(p => { p.setAttribute('pathLength', 1); p.classList.add('il'); });
+    svg.querySelectorAll('text.val').forEach((t, i) => t.style.setProperty('--dl', (0.45 + Math.min(i * 0.03, 0.5)).toFixed(3) + 's'));
+    svg.classList.add('pre');
+    if (!introIO) introIO = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return;
+      const h = e.target, sv = h.querySelector(':scope > svg'); introIO.unobserve(h); h._introDone = true;
+      if (sv) { sv.getBoundingClientRect(); sv.classList.remove('pre'); sv.classList.add('go'); } }), { threshold: 0.3 });
+    introIO.unobserve(host); introIO.observe(host);
+  }
+
   function draw() {
-    const run = (name, host, arg) => { R[name](host, arg); fin(host); };
+    const run = (name, host, arg) => { R[name](host, arg); fin(host); intro(host); };
     document.querySelectorAll('[data-chart]').forEach(host => { if (R[host.dataset.chart]) run(host.dataset.chart, host); });
     document.querySelectorAll('.seg[data-for]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.onclick = () => {
       seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-      run(seg.dataset.for, document.querySelector(`[data-chart="${seg.dataset.for}"]`), b.dataset.v); }));
+      const host = document.querySelector(`[data-chart="${seg.dataset.for}"]`); host._introDone = false; run(seg.dataset.for, host, b.dataset.v); }));
     // a toggle whose pre-selected button is not the renderer's default (the appendix opens on 256k) draws that budget at once
     document.querySelectorAll('.seg[data-for]').forEach(seg => { const on = seg.querySelector('button.on'), host = document.querySelector(`[data-chart="${seg.dataset.for}"]`);
       if (on && host && R[seg.dataset.for]) run(seg.dataset.for, host, on.dataset.v); });
