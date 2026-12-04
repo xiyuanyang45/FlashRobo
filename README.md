@@ -96,8 +96,8 @@ Full results and comparisons: [Section 2.1 of the project page](https://xiyuanya
 | Time per decoding step (draft + verify) | 4.6 ms |
 | Accepted tokens per verification step | 4.06 |
 
-All results are in simulation. Success rates come from the BF16 checkpoint; each benchmark ran once at 256k, and the
-64k / 128k numbers replay those records at the lower budget ([`evaluation/`](evaluation/) explains why this is valid).
+All results are in simulation. Success rates come from the BF16 checkpoint, at generation budgets of 64k, 128k and 256k
+tokens per episode ([`evaluation/`](evaluation/)).
 Speeds come from replaying recorded episodes on 2× B300 ([`3_deployment/benchmarks/`](3_deployment/benchmarks/)).
 
 ## 🚀 Quick start

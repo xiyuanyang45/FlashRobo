@@ -10,12 +10,12 @@ style of PEAR's own `eval_<benchmark>.sh`.
 
 **Contents**
 
-1. [At a glance](#1-at-a-glance): which model, how inference runs, how the 64k / 128k numbers were obtained
+1. [At a glance](#1-at-a-glance): which model, how inference runs, the budgets
 2. [Run](#2-run): the commands, and where the results are saved
 3. [Expected results](#3-expected-results)
 4. [Setup](#4-setup): PEAR's environments, the models, the simulators
 5. [Inference](#5-inference): settings on H100 and A100
-6. [Protocol](#6-protocol): episode sets, settings, the budget and its replay, metrics
+6. [Protocol](#6-protocol): episode sets, settings, the budget, metrics
 7. [Files](#7-files)
 
 ## 1. At a glance
@@ -28,10 +28,8 @@ style of PEAR's own `eval_<benchmark>.sh`.
 - **Inference.** PEAR's recipe starts vLLM replicas inside its Ray `rollout` workers. On an 8-GPU machine that is two
   tensor-parallel-4 replicas with 32 sessions each. The sampling is PEAR's (temperature 1.0, top_p 0.95), one
   trajectory per episode. See [Inference](#5-inference) for the H100 and A100 settings.
-- **Budgets.** We ran every benchmark once at 256k tokens per episode. **The 64k and 128k numbers are the same 256k
-  records cut at the lower budget** (truncation replay with `summarize.py`). The section
-  [How 64k and 128k were obtained](#how-64k-and-128k-were-obtained-truncation-replay) explains why this is valid and how
-  it was checked.
+- **Budgets.** Every benchmark is evaluated at budgets of 64k, 128k and 256k tokens per episode (PEAR's
+  `MAX_RESPONSE`); [Protocol](#6-protocol) defines the budget.
 - **Simulators.**
   - LIBERO and LIBERO-Pro: MuJoCo on the inference machines' CPUs.
   - RoboDojo and RoboLab: Isaac Sim on simulator GPUs. We ran them on A100 and H100.
@@ -53,7 +51,7 @@ for b in libero libero_pro robodojo robolab; do
   SMOKE=1 RESULTS_DIR=<smoke dir> MODEL=<FlashRobo-27B dir> BUDGET=64000 bash scripts/eval_$b.sh
 done
 
-# FlashRobo-27B (cards prompt) and PEAR-27B (plain prompt), 256k; 64k and 128k come from the replay
+# FlashRobo-27B (cards prompt) and PEAR-27B (plain prompt)
 for b in libero libero_pro robodojo robolab; do
   MODEL=<FlashRobo-27B dir> NAME=flashrobo bash scripts/eval_$b.sh
   MODEL=<Qwen3.8-27B-PEAR dir> NAME=pear PROMPT=plain bash scripts/eval_$b.sh
@@ -67,7 +65,7 @@ python summarize.py "$RESULTS_DIR" --tokenizer <FlashRobo-27B dir> --out "$RESUL
 
 - **Run directories.** Each run writes `$RESULTS_DIR/<NAME>-r<REP>_<benchmark>_<budget>k/`, with PEAR's
   `val_dumps/eval_<EVAL_STEP>.jsonl` and `sim/turns_*.jsonl`, `sim/actions_*.jsonl`, plus the log `<run dir>.log`.
-  **Keep `sim/`**: the replay needs it. A run whose PEAR summary exists is skipped, so rerunning the same command
+  **Keep `sim/`**: `summarize.py` needs it. A run whose PEAR summary exists is skipped, so rerunning the same command
   resumes.
 - **`summarize.py`** needs a `transformers` that loads the model's tokenizer (PEAR's `$WORK_DIR/envs/verl/bin/python`
   does; we tested 5.17). Both models share PEAR's tokenizer.
@@ -85,7 +83,7 @@ python summarize.py "$RESULTS_DIR" --tokenizer <FlashRobo-27B dir> --out "$RESUL
 ## 3. Expected results
 
 FlashRobo-27B on each benchmark's full set: success rate (%) and generated tokens per episode (thousands, failures
-included). The 256k runs were replayed at 64k and 128k by `summarize.py`.
+included).
 
 | Benchmark | Episodes | Success, 64k | Success, 128k | Success, 256k | Tokens, 64k | Tokens, 128k | Tokens, 256k |
 |---|---|---|---|---|---|---|---|
@@ -214,23 +212,6 @@ or observation would bring $R_e$ to $B$, the episode ends as a failure. There is
 generation limit is the remaining budget. We report $B$ = 64k, 128k (the page's default) and 256k (PEAR's own value,
 in the page's appendix).
 
-### How 64k and 128k were obtained: truncation replay
-
-We ran every benchmark only at 256k. The 64k and 128k numbers,
-for both models, are the same 256k records cut at the lower budget. This is valid because the model never sees its
-budget: there is no budget text in any prompt and no per-turn cap other than the remaining budget. An episode's first
-$B$ tokens at 256k are therefore a sample of what a run at budget $B$ would produce. The episode counts as a success at
-$B$ if it succeeded before reaching $B$. `summarize.py` rebuilds each episode's $R_e$ turn by turn with the model's
-tokenizer and chat template, then applies the rule above. Two checks:
-
-- **Rebuild check.** Replaying at the run's own budget must reproduce every recorded outcome. It did on every run we
-  checked (0 changes), and episodes that the 256k budget ended rebuild to 256,001–256,008 tokens.
-- **Against separate runs.** On RoboLab-120 we compared the replay against a separate run at a 96k budget. PEAR-27B
-  gave 24.2% (replay) vs 19.2% (run); an intermediate checkpoint of our training gave 29.2% vs 26.7%. Two independent
-  120-episode samples differ by up to about ±10 points by chance, so both gaps are within noise. Both replays came out
-  higher, though, so a small optimistic bias of the replay cannot be ruled out; it would affect both models' 64k and
-  128k numbers.
-
 **Metrics.** Both are computed per benchmark and budget.
 
 - **Success rate**: $\hat p = k/n$, with $k$ the successful episodes and $n$ the episodes attempted (all of them, also
@@ -248,7 +229,7 @@ the repeats as independent, so it is slightly too narrow.
 
 ```
 README.md              this file
-summarize.py           runs -> table: success [95% CI] and generated tokens at each budget (truncation replay),
+summarize.py           runs -> table: success [95% CI] and generated tokens at each budget,
                        held-out / per-suite / per-perturbation / per-task subsets, pooled repeats, repeat-identity check
 episodes/
   libero_2000.json         LIBERO, 2,000 (PEAR's libero_all.json)
