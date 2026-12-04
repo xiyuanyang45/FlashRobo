@@ -126,8 +126,14 @@ extended to tensor parallelism 2 (one persistent kernel per step runs the 27B ta
 draft; the two GPUs swap partial sums over NVLink); and the benchmarks behind every speed number. `DESIGN.md` explains
 what changes for TP2 and why.
 
-**Evaluation** ([`evaluation/`](evaluation/)). One script per benchmark, the exact episode lists, a summary script for
-the tables, and the simulator fixes we needed on Isaac Sim 6.x (read them before comparing numbers).
+**Evaluation** ([`evaluation/`](evaluation/)). One script per benchmark, the exact episode lists, and a summary script
+for the tables.
+- The accuracy numbers come from the BF16 checkpoint, served by vLLM inside PEAR's recipe. Settings for H100 and
+  A100 (`GPU=h100` / `GPU=a100`) are in the evaluation README.
+- Every benchmark ran once at 256k. The 64k and 128k numbers replay those records at the lower budget; the README
+  explains why this is valid and how it was checked.
+- [`evaluation/isaac/`](evaluation/isaac/) sets up RoboDojo and RoboLab on Isaac Sim 6.x on A100 / H100 / B200: what
+  the machine needs, the installers, Apps per GPU, and two fixes that change results.
 
 ## Hardware we used
 
@@ -138,7 +144,7 @@ the tables, and the simulator fixes we needed on Isaac Sim 6.x (read them before
 | Quantization | 2× H100 80 GB | ModelOpt at a pinned commit plus our long-context patch |
 | Serving, SGLang | 2 GPUs, tensor parallel 2 | |
 | Serving, TP2 megakernel | 2× B300 with NVLink (SM103, `sm_103a`) | one request at a time, NVFP4 weights, BF16 KV cache |
-| Evaluation | GPU machines for the model and LIBERO; Isaac Sim machines for RoboDojo and RoboLab | |
+| Evaluation | 8× H100 or 8× A100 for the model (and LIBERO's CPU simulators); A100 40 GB / H100 80 GB simulator GPUs for RoboDojo and RoboLab | see [`evaluation/isaac/`](evaluation/isaac/) |
 
 ## Repository layout
 
@@ -155,6 +161,7 @@ the tables, and the simulator fixes we needed on Isaac Sim 6.x (read them before
   megakernel_tp2/             checkout + patches, build, serve, DESIGN.md
   benchmarks/                 how every speed number was measured
 evaluation/                 LIBERO, LIBERO-Pro, RoboDojo, RoboLab: scripts, episode lists, summarize.py, patches
+  isaac/                      Isaac Sim 6.x for RoboDojo / RoboLab on A100, H100, B200
 docs/                       the project page (GitHub Pages)
 ```
 

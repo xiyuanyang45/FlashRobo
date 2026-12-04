@@ -75,11 +75,11 @@ The environment variables below replace all machine-specific paths.
 
 ### 1. Quantization
 
-**NVFP4** (`quantization/nvfp4/`): the published `DCTR/FlashRobo-27B-NVFP4`, the only quantized checkpoint we release. It uses NVIDIA ModelOpt (commit
-`4898c65`) with NVIDIA's recipe `nvfp4_w4a4_mlp_fp8_attn_local_hessian` for Qwen3.8-27B:
+**NVFP4** (`quantization/nvfp4/`): the published `DCTR/FlashRobo-27B-NVFP4`, the only quantized checkpoint we release.
+It uses NVIDIA ModelOpt (commit `4898c65`) with NVIDIA's own NVFP4 recipe for Qwen3.8-27B (the recipe file is named in
+`quantize_nvfp4.sh`):
 
-- NVFP4 (block 16, FP8 scales) for the MLP and `lm_head`, FP8 for the attention and GDN projections, BF16 for
-  `in_proj_a` / `in_proj_b`;
+- NVFP4 (block size 16) for the MLP and `lm_head`; every other layer as in NVIDIA's recipe;
 - local-Hessian scales, calibrated layer by layer;
 - the same 401 quantized layers as `nvidia/Qwen3.8-27B-NVFP4`.
 

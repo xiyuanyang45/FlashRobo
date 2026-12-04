@@ -9,9 +9,8 @@ packages: A = per-rank shapes, B = FIN exchange, C = host side.
 
 ## Goal and rules
 
-- Single-request decode with DFlash multi-token prediction for FlashRobo-27B-NVFP4 (ModelOpt mixed precision: NVFP4
-  MLP and `lm_head`, FP8 attention and GDN projections, the same format as `nvidia/Qwen3.8-27B-NVFP4`) and the
-  FlashRobo DFlash2 drafter, faster than one GPU can stream the weights.
+- Single-request decode with DFlash multi-token prediction for FlashRobo-27B-NVFP4 (ModelOpt's NVFP4 export, the same
+  format as `nvidia/Qwen3.8-27B-NVFP4`) and the FlashRobo DFlash2 drafter, faster than one GPU can stream the weights.
 - TP1 stays as it is. Every TP2 change is gated on `tp_size == 2` / `PEAR_TP == 2`, and the default compile constants
   are PEAR's values. The three bug fixes in patch 0005 are the exception: they also change TP1 code paths (see the
   patch header).

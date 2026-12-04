@@ -7,7 +7,8 @@
 # Required:
 #   PEAR_ROOT       the PEAR checkout (../1_post_training/3rdparty/checkout_pear.sh; + ../patches for RoboLab 6.x)
 #   WORK_DIR        the work directory PEAR's scripts/install.sh built (its envs/, models/, simulator runtimes)
-#   GPU             PEAR's GPU config: h100 | gb300 (examples/models/qwen3_8_27b_pear/qwen3_8_27b.sh), or your own
+#   GPU             PEAR's GPU config: h100 | gb300 (examples/models/qwen3_8_27b_pear/qwen3_8_27b.sh), or your own;
+#                   a100: PEAR's h100 config without its Hopper kernels and LMCache (see ../README.md, Inference)
 #   ROLLOUT_NNODES  GPU machines of the Ray cluster started as `rollout` (PEAR's scripts/start_ray_node.sh)
 #   MODEL           the policy's model directory (FlashRobo-27B, or Qwen3.8-27B-PEAR for the baseline)
 #   RESULTS_DIR     where run directories go: $RESULTS_DIR/<NAME>-r<REP>_<benchmark>_<budget>k
@@ -32,7 +33,7 @@ run_benchmark() {
   shift
   local here
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-  : "${PEAR_ROOT:?the PEAR checkout}" "${WORK_DIR:?the PEAR work directory}" "${GPU:?h100 | gb300 | your config}"
+  : "${PEAR_ROOT:?the PEAR checkout}" "${WORK_DIR:?the PEAR work directory}" "${GPU:?h100 | gb300 | a100 | your config}"
   : "${ROLLOUT_NNODES:?rollout machines}" "${MODEL:?the model directory}" "${RESULTS_DIR:?the results root}"
   case "$bench" in
     robodojo | robolab) : "${SIM_NNODES:?$bench needs SIM_NNODES simulator machines}" ;;
@@ -71,6 +72,16 @@ run_benchmark() {
   fi
   mkdir -p "$RESULTS_DIR"
 
+  # A100: PEAR has no A100 kernel backend. Its h100 configuration with vLLM's own model implementation, without the fp32
+  # head override that only PEAR's kernels know, and without the LMCache host-memory tier: the settings of our A100 runs
+  # (8x A100 40 GB, TP4, 8 sessions per replica at 256k)
+  local a100=()
+  if [ "$GPU" = a100 ]; then
+    export GPU=h100 TP=${TP:-4} SESSIONS_PER_REPLICA=${SESSIONS_PER_REPLICA:-8}
+    a100=("actor_rollout_ref.rollout.kernels=null" "~actor_rollout_ref.rollout.engine_kwargs.vllm.hf_overrides.head_dtype"
+          "actor_rollout_ref.rollout.custom.lmcache.enable=false")
+  fi
+
   # PEAR's settings, unchanged: temperature 1.0, top_p 0.95, thinking on at the chat template's default effort (xhigh),
   # one trajectory per episode, MAX_PROMPT 4096. The budget is MAX_RESPONSE only: every token after the first prompt.
   export MODEL RUN=$run EVAL_STEP=$step MAX_RESPONSE=$budget EPISODES=$episodes N=1
@@ -84,6 +95,7 @@ run_benchmark() {
     # two paths of PEAR's config, relative to the working directory, that the Ray workers cannot resolve
     "data.custom_cls.path=$PEAR_ROOT/pear/agent_loop/dataset.py"
     "actor_rollout_ref.rollout.agent.agent_loop_config_path=$PEAR_ROOT/pear/agent_loop/config.yaml"
+    ${a100[@]+"${a100[@]}"}
   )
   # RoboLab on Isaac Sim 6.x only (see ../README.md): the gripper-width correction of ../patches
   if [ "$bench" = robolab ] && [ -n "${ROBOLAB_MIRRORED_PAD_GAP_CM:-}" ]; then

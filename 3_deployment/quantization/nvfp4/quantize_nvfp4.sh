@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# FlashRobo-27B (BF16) -> FlashRobo-27B-NVFP4 with NVIDIA Model Optimizer (ModelOpt), NVIDIA's own recipe for
-# Qwen3.8-27B: nvfp4_w4a4_mlp_fp8_attn_local_hessian.yaml = MLP + lm_head NVFP4 W4A4 (block 16, FP8 scales), attention
-# and GDN projections FP8 W8A8, in_proj_a / in_proj_b BF16, local-Hessian scales, layer by layer. The quantized layer
-# set is the one of nvidia/Qwen3.8-27B-NVFP4 (401 layers). The only change from NVIDIA's recipe is the calibration set
+# FlashRobo-27B (BF16) -> FlashRobo-27B-NVFP4 with NVIDIA Model Optimizer (ModelOpt) and NVIDIA's own NVFP4 recipe for
+# Qwen3.8-27B (the --recipe file below): MLP + lm_head NVFP4 W4A4 (block 16), the other layers as the recipe sets them,
+# local-Hessian scales, layer by layer. The quantized layer set is the one of nvidia/Qwen3.8-27B-NVFP4 (401 layers). The only change from NVIDIA's recipe is the calibration set
 # (build_calib.py: 640 samples of the policy's own trajectories, up to 64k tokens, 5.3M tokens).
 #
 #   BF16=<FlashRobo-27B dir> CALIB=<calib_mix.jsonl> OUT=<new dir> MO_DIR=<ModelOpt checkout> bash quantize_nvfp4.sh
