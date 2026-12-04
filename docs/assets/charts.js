@@ -134,7 +134,7 @@
       const o = el('circle', { cx: x(to), cy: y, r: 7, fill: C.ours, stroke: '#fff', 'stroke-width': 2 }, svg);
       svg.tipOn(p, `<b>${PEARN}</b> · ${b.name}<br>${f1(tp)}k tokens per episode`);
       svg.tipOn(o, `<b>${OURS}</b> · ${b.name}<br>${f1(to)}k tokens per episode`);
-      el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: C.ours, 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`);
+      el('text', { x: x(tp) + 14, y: y + 5, class: 'val', fill: '#15803d', 'font-size': 15 }, svg, `${(to / tp).toFixed(2)}× tokens`).setAttribute('font-weight', 800);
     });
   };
 
@@ -181,18 +181,18 @@
 
   R['f-al'] = host => hbars(host, D.al.map(a => ({ m: a.label, v: a.v, k: a.k === 'ours' ? 'ours' : 'pear', src: '' })), { min: 3, max: 4.25, ticks: [3, 3.25, 3.5, 3.75, 4, 4.25], unit: '', fmt: f2, label: 'acceptance length (axis starts at 3; higher is better)', left: 360 });
 
-  function vbars(host, xs, ys, { max, fmt = f2, unit = '', label, col = C.ours, tip = i => '' }) {
+  function vbars(host, xs, ys, { max, fmt = f2, unit = '', label, col = C.ours, tip = i => '', valCol = null }) {
     const w = W(host, 300), h = 230, left = 34, bottom = 190, svg = frame(host, w, h), y = scale(0, max, bottom, 20), bw = (w - left - 10) / xs.length;
     niceTicks(max, 4).forEach(v => { el('line', { x1: left, x2: w - 6, y1: y(v), y2: y(v), stroke: C.rule }, svg); el('text', { x: left - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'ax' }, svg, v); });
     xs.forEach((xl, i) => {
       const cw = Math.min(46, bw * 0.64), x = left + i * bw + (bw - cw) / 2, rc = el('rect', { x, y: y(ys[i]), width: cw, height: bottom - y(ys[i]), rx: 4, fill: col }, svg);
-      el('text', { x: x + cw / 2, y: y(ys[i]) - 6, 'text-anchor': 'middle', class: 'val' }, svg, fmt(ys[i]) + unit);
+      el('text', Object.assign({ x: x + cw / 2, y: y(ys[i]) - 6, 'text-anchor': 'middle', class: 'val' }, valCol ? { fill: valCol, 'font-weight': 800 } : {}), svg, fmt(ys[i]) + unit);
       el('text', { x: x + cw / 2, y: bottom + 16, 'text-anchor': 'middle', class: 'ax' }, svg, xl); svg.tipOn(rc, tip(i));
     });
     // Lingjie 12-03: no small title inside the plot; the figure title already says what is shown
   }
   R['f-alctx'] = host => vbars(host, D.al_ctx.x, D.al_ctx.y, { max: 5, label: 'acceptance length by prompt length (higher is better)', tip: i => `${D.al_ctx.x[i]}: ${f2(D.al_ctx.y[i])} over ${D.al_ctx.n[i].toLocaleString()} rounds` });
-  R['f-dsp'] = host => vbars(host, D.draft_speedup.x, D.draft_speedup.y, { max: 4, unit: '×', label: 'decoding speed-up over autoregressive, by prompt length (higher is better)', tip: i => `${D.draft_speedup.x[i]}: ${f2(D.draft_speedup.y[i])}×` });
+  R['f-dsp'] = host => vbars(host, D.draft_speedup.x, D.draft_speedup.y, { valCol: '#15803d', max: 4, unit: '×', label: 'decoding speed-up over autoregressive, by prompt length (higher is better)', tip: i => `${D.draft_speedup.x[i]}: ${f2(D.draft_speedup.y[i])}×` });
 
   R['f-step'] = host => {
     const w = W(host, 300), h = 120, svg = frame(host, w, h), tot = D.step.reduce((a, s) => a + s.ms, 0), x = scale(0, tot, 10, w - 10); let a = 0;
@@ -208,7 +208,9 @@
     rows.forEach((r, i) => { const y = 30 + i * 48, v = (r.lo + r.hi) / 2;
       el('text', { x: left, y: y - 7, class: 'lab' }, svg, r.label);
       const rc = el('rect', { x: left, y, width: x(v) - left, height: 18, rx: 4, fill: col(r) }, svg);
-      el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${r.lo}–${r.hi}`);
+      const vt = el('text', { x: x(v) + 6, y: y + 13, class: 'val', fill: C.ink }, svg, `${r.lo}–${r.hi}`);
+      if (r.k === 'ours') { const b = rows.find(o => o.k === 'base'), sp = (r.lo + r.hi) / (b.lo + b.hi);  // user 12-03: the gain, green bold
+        el('text', { x: x(v) + 14 + (vt.getComputedTextLength() || 60), y: y + 13, class: 'val', fill: '#15803d', 'font-weight': 800 }, svg, `${f1(sp)}× faster`); }
       svg.tipOn(rc, `${r.label}: ${r.lo}–${r.hi} tok/s end to end`); });
     el('text', { x: left, y: 26 + rows.length * 48 + 14, class: 'ax' }, svg, 'tokens / s per request, end to end (higher is better)');
   };
@@ -238,22 +240,23 @@
     keyTR(svg, host, w, 21, [['measured', C.mut, 'dot'], ['fit', C.mut, 'dash']]);
   };
   R['f-water'] = host => {
-    const WT = D.water, w = W(host, 640), left = 370, right = 130, rh = 40, h = 20 + WT.length * rh + 40, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
+    const WT = D.water, w = W(host, 640), left = 440, right = 130, rh = 40, h = 20 + WT.length * rh + 40, max = 20, x = scale(0, max, left, w - right), svg = frame(host, w, h);
     xAxis(svg, left, w - right, 20 + WT.length * rh, [0, 5, 10, 15, 20].map(v => ({ v, p: v / max })), v => v + ' s', 'seconds of thinking per decision, LIBERO (lower is better)');
     WT.forEach((s, i) => { const y = 20 + i * rh + 6, prev = i ? WT[i - 1].s : null, col = i > 1 ? C.ours : C.pear;
       el('text', { x: left - 10, y: y + 16, 'text-anchor': 'end', class: 'lab' }, svg, s.label);
       if (prev) el('rect', { x: x(s.s), y, width: x(prev) - x(s.s), height: 24, rx: 4, fill: C.ours, opacity: .18 }, svg);
       const rc = el('rect', { x: left, y, width: x(s.s) - left, height: 24, rx: 4, fill: col }, svg);
-      el('text', { x: x(prev || s.s) + 8, y: y + 16, class: 'val' }, svg, `${f2(s.s)} s` + (i ? `  (${(WT[0].s / s.s).toFixed(1)}×)` : ''));
+      const vt = el('text', { x: x(prev || s.s) + 8, y: y + 16, class: 'val' }, svg, `${f2(s.s)} s`);
+      if (i) el('tspan', { fill: '#15803d', 'font-weight': 800 }, vt, `  ${(WT[0].s / s.s).toFixed(1)}×`);  // user 12-03: the speed-up, green bold
       svg.tipOn(rc, `<b>${s.label}</b><br>${f2(s.s)} s · ${s.note}`); });
   };
   R['f-hz'] = host => {
     const rows = D.hz, w = W(host, 640), left = 130, right = 70, rh = 56, T0 = 40, h = T0 + rows.length * rh + 40, max = 1.5, x = scale(0, max, left, w - right), svg = frame(host, w, h);
-    keyTR(svg, host, w, 16, [[OURS, C.ours, 'box'], ['PEAR-27B, accelerated', C.pear, 'box']]);  // user 12-03: the figure needs a legend
+    keyTR(svg, host, w, 16, [[OURS, C.ours, 'box'], ['Qwen3.8-27B (PEAR), accelerated', C.pear, 'box']]);  // user 12-03: the figure needs a legend
     xAxis(svg, left, w - right, T0 + rows.length * rh, [0, .5, 1, 1.5].map(v => ({ v, p: v / max })), v => v, 'median decisions per second, first token + thinking (higher is better)');
     rows.forEach((r, i) => { const b = BN[r.b], y = T0 + i * rh;
       el('rect', { x: 0, y: y + 4, width: 6, height: 42, rx: 3, fill: C[b.scen] }, svg); el('text', { x: 14, y: y + 29, class: 'lab' }, svg, b.name);
-      [['PEAR-27B, accelerated', r.pear, 'pear'], ['FlashRobo-27B', r.ours, 'ours']].forEach(([n, v, k], j) => { const rc = el('rect', { x: left, y: y + 4 + j * 22, width: x(v) - left, height: 18, rx: 4, fill: C[k] }, svg);
+      [['Qwen3.8-27B (PEAR), accelerated', r.pear, 'pear'], ['FlashRobo-27B', r.ours, 'ours']].forEach(([n, v, k], j) => { const rc = el('rect', { x: left, y: y + 4 + j * 22, width: x(v) - left, height: 18, rx: 4, fill: C[k] }, svg);
         el('text', { x: x(v) + 6, y: y + 17 + j * 22, class: 'val', fill: k === 'ours' ? C.ours : C.ink }, svg, f2(v) + ' Hz'); svg.tipOn(rc, `<b>${n}</b> · ${b.name}: ${f2(v)} decisions / s`); }); });
   };
   R['f-dl'] = host => {
