@@ -9,6 +9,7 @@
 
 **An open 27B vision-language model that reasons in plain language before every move, at 1.0–1.8 decisions per second.**
 
+📄 [**Paper**](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf) &nbsp;|&nbsp;
 🌐 [**Project page**](https://xiyuanyang45.github.io/FlashRobo/) &nbsp;|&nbsp;
 🤗 [**Models**](#-models) &nbsp;|&nbsp;
 📊 [**Full results**](https://xiyuanyang45.github.io/FlashRobo/#post) &nbsp;|&nbsp;
@@ -60,6 +61,7 @@ acceleration, and from 4.3 s to 1.3 s (3.4× less) against PEAR as published (DF
 
 ## 📰 News
 
+- **[2026/12/04]** Technical report released: [PDF](https://xiyuanyang45.github.io/FlashRobo/paper/FlashRobo.pdf).
 - **[2026/12/04]** Code release: post-training, multi-token prediction, deployment and evaluation.
 - **[2026/12/03]** Project page and models: [FlashRobo-27B](https://huggingface.co/DCTR/FlashRobo-27B),
   [FlashRobo-27B-NVFP4](https://huggingface.co/DCTR/FlashRobo-27B-NVFP4) and
