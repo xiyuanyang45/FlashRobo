@@ -96,8 +96,9 @@ Full results and comparisons: [Section 2.1 of the project page](https://xiyuanya
 | Time per decoding step (draft + verify) | 4.6 ms |
 | Accepted tokens per verification step | 4.06 |
 
-All results are in simulation. Episode timing comes from replaying recorded episodes at the measured decoding speeds;
-how the success rates and speeds were measured is in [`evaluation/`](evaluation/) and [`3_deployment/benchmarks/`](3_deployment/benchmarks/).
+All results are in simulation. Success rates come from the BF16 checkpoint; each benchmark ran once at 256k, and the
+64k / 128k numbers replay those records at the lower budget ([`evaluation/`](evaluation/) explains why this is valid).
+Speeds come from replaying recorded episodes on 2× B300 ([`3_deployment/benchmarks/`](3_deployment/benchmarks/)).
 
 ## 🚀 Quick start
 
@@ -109,7 +110,8 @@ git clone https://github.com/xiyuanyang45/FlashRobo && cd FlashRobo
 pip install "sglang[all]==0.5.23"
 hf download DCTR/FlashRobo-27B-NVFP4   --local-dir models/FlashRobo-27B-NVFP4
 hf download DCTR/FlashRobo-27B-DFlash2 --local-dir models/FlashRobo-27B-DFlash2
-MODEL=models/FlashRobo-27B-NVFP4 DRAFT=models/FlashRobo-27B-DFlash2 GPUS=0,1 TP=2 bash 3_deployment/sglang/serve.sh
+MODEL=models/FlashRobo-27B-NVFP4 DRAFT=models/FlashRobo-27B-DFlash2 GPUS=0,1 TP=2 \
+  bash 3_deployment/sglang/serve.sh
 ```
 
 For 1,000+ tokens/s, serve on the TP2 megakernel instead (2× B300):
@@ -130,33 +132,6 @@ and the arm state each turn and answers with one move. Set up PEAR's environment
 | ③ Serving | the SGLang baseline and the TP2 megakernel, and their speed measurements | [`3_deployment/`](3_deployment/README.md): [Serve](3_deployment/README.md#3-serve), [Measure](3_deployment/README.md#4-measure) |
 | Evaluation | success rates and tokens at 64k / 128k / 256k | [`evaluation/`](evaluation/README.md): [Setup](evaluation/README.md#4-setup), [Run](evaluation/README.md#2-run) |
 
-## Components
-
-**① Efficient-reasoning post-training** ([`1_post_training/`](1_post_training/)). GRPO with a success-gated,
-length-aware reward on top of PEAR's training stack: a failure gets 0, a success earns more the shorter it is relative
-to the shortest success in its group, and the length term only turns on once more than half of a scene's 8 tries
-succeed. LoRA (rank 64) on Qwen3.8-27B-PEAR, LIBERO + RoboDojo, 76 steps. Includes the recipe and episode lists, launch
-scripts for one 8× H100 node, LoRA export and merge, and CPU tests of the reward.
-
-**② Multi-token prediction** ([`2_multi_token_prediction/`](2_multi_token_prediction/)). Collect the policy's own
-decision rounds in the simulators, fine-tune a DFlash2 drafter on them, and measure the acceptance length offline and
-in serving. Includes the rollout driver, the two-stage training recipe (with a Slurm example) and the evaluation tools.
-
-**③ Deployment optimization** ([`3_deployment/`](3_deployment/)). NVFP4 post-training quantization with NVIDIA ModelOpt,
-calibrated on the policy's own long trajectories; the SGLang + DFlash baseline; PEAR's open-source decode megakernel
-extended to tensor parallelism 2 (one persistent kernel per step runs the 27B target, the speculative sampler and the
-draft; the two GPUs swap partial sums over NVLink); and the benchmarks behind every speed number. `DESIGN.md` explains
-what changes for TP2 and why.
-
-**Evaluation** ([`evaluation/`](evaluation/)). One script per benchmark, the exact episode lists, and a summary script
-for the tables.
-- The accuracy numbers come from the BF16 checkpoint, served by vLLM inside PEAR's recipe. Settings for H100 and
-  A100 (`GPU=h100` / `GPU=a100`) are in the evaluation README.
-- Every benchmark ran once at 256k. The 64k and 128k numbers replay those records at the lower budget; the README
-  explains why this is valid and how it was checked.
-- [`evaluation/isaac/`](evaluation/isaac/) sets up RoboDojo and RoboLab on Isaac Sim 6.x on A100 / H100 / B200: what
-  the machine needs, the installers, Apps per GPU, and two fixes that change results.
-
 ## Hardware we used
 
 | Step | Hardware | Notes |
@@ -172,18 +147,17 @@ for the tables.
 
 ```
 1_post_training/            ① RL post-training with the length-aware reward
-  3rdparty/                   checkout_pear.sh + patches (PEAR at a pinned commit)
+  3rdparty/                   checkout_pear.sh + our patches to PEAR
   flashrobo_rl/               the reward, the picture-card prompt, LoRA helpers
-  configs/ scripts/ tests/    the released recipe and episode lists, train.sh, LoRA export / merge, CPU tests
-2_multi_token_prediction/   ② the drafter: collect rollouts -> train -> measure acceptance
-  install/ data/ train/ eval/ configs/ scripts/
+  configs/ scripts/ tests/    the recipe, train.sh, LoRA export / merge, CPU tests
+2_multi_token_prediction/   ② the drafter: collect rollouts -> train -> measure
 3_deployment/               ③ serving at batch size one
   quantization/nvfp4/         NVFP4 with NVIDIA ModelOpt
   sglang/                     the SGLang + DFlash baseline
   megakernel_tp2/             checkout + patches, build, serve, DESIGN.md
   benchmarks/                 how every speed number was measured
-evaluation/                 LIBERO, LIBERO-Pro, RoboDojo, RoboLab: scripts, episode lists, summarize.py, patches
-  isaac/                      Isaac Sim 6.x for RoboDojo / RoboLab on A100, H100, B200
+evaluation/                 one script per benchmark, episode lists, summarize.py
+  isaac/                      Isaac Sim 6.x for RoboDojo / RoboLab (A100, H100, B200)
 docs/                       the project page (GitHub Pages)
 ```
 
