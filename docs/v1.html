@@ -1,0 +1,367 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>FlashRobo</title><link rel="stylesheet" href="assets/fonts/t5.css"><link rel="stylesheet" href="assets/player.css"><style>
+:root{--ink:#15171a;--bg:#fff;--fg:var(--ink);--mut:#5c5c5c;--org:#ff5a1f;
+--task-font:700 18px/1.25 'Space Grotesk',sans-serif;--task-fg:var(--ink);--mono:'JetBrains Mono',monospace;
+--card-bg:var(--ink);--card-fg:#f2f2f2;--radius:22px;--pad:12px;
+--reason-bg:var(--ink);--reason-fg:#d6d6d6;--reason-font:400 12.5px/1.6 'JetBrains Mono',monospace;--reason-radius:14px;--json-bg:var(--ink);--json-fg:#d6d6d6;--json-key:#ff5a1f;--json-num:#f2f2f2;--json-punc:#9aa0a6;
+--tps-bg:#ff5a1f;--tps-fg:var(--ink);--hz-bg:#f2f2f2;--hz-fg:var(--ink);--avg-bg:transparent;--avg-fg:#f2f2f2;--rs-bg:var(--ink);--rs-fg:#ffb38f;--ex-bg:var(--ink);--ex-fg:#b9d3ff;
+--rbar-track:#3c4046;--rbar-fill:#34d17a;--goal-font:600 12.5px/1 Inter,sans-serif;--goal-fg:var(--ink);--goal-bg:#fff;--goal-border:1.5px solid var(--ink);--goal-arrow:#ff5a1f;--label-font:500 11px/1 'JetBrains Mono',monospace;--label-fg:#9aa0a6;--camlab-font:500 11px/1 'JetBrains Mono',monospace;--camlab-bg:rgba(0,0,0,.72);--camlab-fg:#fff;--pill-font:500 12px/1 'JetBrains Mono',monospace;--speed-bg:#fff;--speed-fg:#666;--speed-on-bg:#ff5a1f;--speed-on-fg:var(--ink);--cam-radius:12px;--grid-gap:26px}
+.p-avg{box-shadow:inset 0 0 0 1px #50555b}
+.pc-tl{font:700 15px/1 'Space Grotesk',sans-serif;letter-spacing:-.01em;color:var(--ink)}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 16px/1.6 Inter,system-ui,sans-serif}
+.wrap{max-width:1280px;margin:0 auto;padding-block:26px 64px;padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+nav{display:flex;justify-content:space-between;font:500 13px/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.08em}
+h1{font:700 clamp(40px,6.5vw,92px)/.9 'Space Grotesk',sans-serif;letter-spacing:-.045em;margin:40px 0 12px}
+.tagline{font:700 40px/1.1 'Space Grotesk',sans-serif;letter-spacing:-.02em;color:var(--ink);margin:0 0 24px;white-space:nowrap;display:inline-block}
+.tagline em{font-style:normal;color:var(--org)}
+h1 i{font-style:normal;color:var(--org)} .row{display:flex;justify-content:space-between;align-items:end;gap:24px;flex-wrap:wrap;margin-bottom:28px}
+.sub{max-width:52ch;color:var(--mut);margin:0;font-size:17px}
+.band{display:flex;gap:0;background:var(--ink);color:#fff;border-radius:999px;overflow:hidden;flex-wrap:wrap}
+.band div{padding:14px 22px;font:500 13px/1 'JetBrains Mono',monospace;color:#bbb} .band b{color:var(--org);font-size:16px;margin-right:6px}
+.note{margin-top:34px;font-size:13px;color:var(--mut);max-width:84ch}
+.more-wrap{display:flex;flex-direction:column;gap:14px;margin-top:8px}
+details.more{border:2.5px solid var(--ink);border-radius:22px;padding:0 18px}
+details.more>summary{list-style:none;display:flex;align-items:center;gap:16px;padding:16px 0;cursor:pointer}
+details.more>summary::-webkit-details-marker{display:none}
+details.more>summary b{font:700 22px/1 'Space Grotesk',sans-serif;color:var(--ink)}
+details.more>summary span{flex:1;min-width:0;font:500 13px/1.4 'JetBrains Mono',monospace;color:var(--mut)}
+details.more>summary em{font:600 13px/1 'JetBrains Mono',monospace;font-style:normal;color:var(--ink);border-radius:999px;padding:9px 16px;background:#f1f1ef}
+details.more[open]>summary em{background:var(--org);color:var(--ink)}
+details.more>summary em::before{content:"Show"}details.more[open]>summary em::before{content:"Hide"}
+details.more[open]{padding-bottom:22px}
+
+a{color:inherit;text-decoration:none}/* draft.css: article layer over the demo design (t5). Scenario colours (validated: dataviz validate_palette.js, light):
+   fit #7393b6, unseen tasks #43618a, unseen arm + tasks #1c3152 (user 12-03: one slate ramp, light to dark = familiar to unfamiliar); ours = the page orange, PEAR / baselines = neutral greys. */
+:root{--fit:#7393b6;--unseen:#43618a;--ood:#1c3152;--pear:#6b7178;--other:#b4b8be;--rule:#e7e7e4;--soft:#f4f4f2}
+.small{font-size:56px!important}
+.lede{font-size:18px;line-height:1.65;max-width:none;color:#2b2d31}
+section{margin:64px 0 0}
+section h2{font:700 32px/1.1 'Space Grotesk',sans-serif;letter-spacing:-.02em;margin:0 0 14px;color:var(--ink)}
+section h3{font:700 19px/1.3 'Space Grotesk',sans-serif;margin:34px 0 10px;display:flex;align-items:center;gap:10px}
+section p{max-width:none;line-height:1.65}  /* text spans the full column (user 12-03) */
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:30px 0 8px}
+.tiles div{border:2.5px solid var(--ink);border-radius:18px;padding:16px 18px}
+.tiles b{display:block;font:700 30px/1.1 'Space Grotesk',sans-serif;color:var(--org);margin-bottom:6px}
+.tiles span{font-size:13.5px;line-height:1.45;color:var(--mut)}
+.toc{display:flex;flex-wrap:wrap;gap:6px;margin:34px 0 0;position:sticky;top:0;z-index:4;background:rgba(255,255,255,.94);backdrop-filter:blur(6px);padding:10px 0}
+.toc a{font:500 12.5px/1 'JetBrains Mono',monospace;padding:8px 12px;border-radius:999px;background:var(--soft);color:var(--ink)}
+.toc a:hover{background:var(--org)}
+.bchip{display:inline-flex;align-items:center;font:600 12.5px/1 Inter,sans-serif;padding:6px 11px;border-radius:999px;color:#fff;margin-right:6px}
+.s-fit .bchip,.bchip.s-fit{background:var(--fit)}.s-unseen .bchip,.bchip.s-unseen{background:var(--unseen)}.s-ood .bchip,.bchip.s-ood{background:var(--ood)}
+.scen{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.sc{border-radius:18px;padding:16px 18px;background:var(--soft);border-top:5px solid}
+.sc.s-fit{border-color:var(--fit)}.sc.s-unseen{border-color:var(--unseen)}.sc.s-ood{border-color:var(--ood)}
+.sc b{font:700 18px/1.2 'Space Grotesk',sans-serif;display:block;margin-bottom:10px}
+.sc p{font-size:14px;color:var(--mut);margin:10px 0 0}
+.pipe{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap;margin:22px 0 8px}
+.pipe i{align-self:center;font-style:normal;color:var(--org);font-weight:700}
+.pnode{flex:1 1 150px;min-width:0;border-radius:16px;padding:14px;background:var(--soft);display:flex;flex-direction:column;gap:4px}
+.pnode span{font:500 11px/1 'JetBrains Mono',monospace;color:var(--mut);text-transform:uppercase;letter-spacing:.08em}
+.pnode b{font:700 15px/1.25 'Space Grotesk',sans-serif;color:var(--ink)} .pnode small{font-size:12.5px;color:var(--mut)}
+.pnode.p1,.pnode.p2,.pnode.p3{background:var(--ink)} .pnode.p1 b,.pnode.p2 b,.pnode.p3 b{color:#fff} .pnode.p1 span,.pnode.p2 span,.pnode.p3 span{color:var(--org);font-size:15px}
+.pnode.p1 small,.pnode.p2 small,.pnode.p3 small{color:#b8bcc2} .pnode.pout{border:2.5px solid var(--org);background:#fff}
+.principles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+.principles div{background:var(--soft);border-radius:16px;padding:14px 16px}
+.principles b{font:700 15px/1.25 'Space Grotesk',sans-serif} .principles p{font-size:13.5px;color:var(--mut);margin:6px 0 0}
+.fig{margin:26px 0 0;padding:0}
+.ft{font:600 15px/1.4 Inter,sans-serif;color:var(--ink);margin-bottom:10px} .ft b{color:var(--org)}
+.cap{font-size:13px!important;color:var(--mut);margin:8px 0 0;max-width:none!important;line-height:1.5!important}
+.chart{position:relative;width:100%;min-width:0}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.chart text{font-family:Inter,sans-serif;fill:var(--ink)} .chart .ax{font:500 11.5px 'JetBrains Mono',monospace;fill:#6b7178}
+.chart .grid line{stroke:var(--rule)} .chart .lab{font-weight:600;font-size:12.5px} .chart .val{font:700 12.5px 'JetBrains Mono',monospace}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:#fff;font:500 12px/1.45 Inter,sans-serif;padding:8px 10px;border-radius:10px;max-width:280px;opacity:0;transition:opacity .12s;z-index:3}
+.twofig{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.seg{display:inline-flex;gap:3px;padding:3px;border-radius:999px;background:var(--soft);margin-bottom:10px}
+.seg button{font:600 12.5px/1 'JetBrains Mono',monospace;border:0;background:transparent;padding:8px 13px;border-radius:999px;cursor:pointer;color:var(--ink)}
+.seg button.on{background:var(--ink);color:#fff}
+details.more-text{margin:10px 0 0;max-width:none} details.more-text summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.appx a{color:var(--org);font-weight:600}
+.tbl table{border-collapse:collapse;font:500 13px/1.4 'JetBrains Mono',monospace;width:100%} .tbl{overflow-x:auto}
+.tbl th,.tbl td{border-bottom:1px solid var(--rule);padding:8px 10px;text-align:right} .tbl th:first-child,.tbl td:first-child{text-align:left}
+@media (max-width:900px){.tiles,.scen,.principles,.twofig{grid-template-columns:minmax(0,1fr)}}
+/* TL;DR in small grey type with bold key phrases (user 12-03); numbered references */
+.tldr{font-size:14.5px;line-height:1.7;max-width:none;color:var(--mut);margin:0}  /* full width (user 12-03) */
+.tldr b.cn{font-size:1.3em;line-height:1;color:var(--org);font-weight:700;vertical-align:-1px}
+.tldr b{color:var(--ink);font-weight:600}
+sup.cite{font-size:.72em;line-height:0;margin-left:1px} sup.cite a{color:var(--org)} sup.cite a:hover{text-decoration:underline}
+.refs{font-size:13px;line-height:1.6;color:var(--mut);padding-left:22px;max-width:none} .refs li{margin:0 0 4px} .refs a{color:var(--ink);text-decoration:underline;text-decoration-color:#c9c9c9;overflow-wrap:anywhere}
+.refs li:target{background:#fff1ea}
+.tiles{grid-template-columns:repeat(4,minmax(0,1fr));margin:6px 0 26px}
+.tiles b i{font-style:normal}
+@media (max-width:900px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:480px){.tiles{grid-template-columns:minmax(0,1fr)}}
+/* the four numbers: each tile as wide as its one-line caption, the row wraps on narrow screens (user 12-03) */
+.tiles{display:flex;flex-wrap:wrap}
+.tiles div{flex:1 1 auto}
+.tiles span{white-space:nowrap}
+/* per-step speed-ups in the pipeline and the total (user 12-03) */
+.pnode em.px{font:700 14px/1.2 'Space Grotesk',sans-serif;font-style:normal;color:var(--org);margin-top:auto;padding-top:6px}
+.pnode strong.ptot{font:700 34px/1 'Space Grotesk',sans-serif;color:var(--org);margin-top:auto;padding-top:6px}
+.pnode.pout small{color:var(--mut)}
+.pnote{font-size:12.5px;line-height:1.55;color:var(--mut);margin:6px 0 18px}
+
+/* user 12-03: the budget toggle floats in the chart's empty top-right corner, the key just left of it (charts.js keyTR) */
+.plot{position:relative}.plot>.seg{position:absolute;top:0;right:0;z-index:2;margin:0}
+@media (max-width:760px){.plot>.seg{position:static;margin-bottom:8px}}
+.twofig.narrow{gap:40px}.twofig.narrow .fig{margin-top:26px}
+/* user 12-03: the three components are 2.1 / 2.2 / 2.3 under section 2 */
+#parts{margin-bottom:0}#parts+section{margin-top:8px}
+section h3.sub{font:700 25px/1.15 'Space Grotesk',sans-serif;letter-spacing:-.015em;margin:0 0 14px;display:block}
+/* four tiles in one row (user 12-03: Hz, TPS, median decision time, RoboLab); captions stay on one line */
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.tiles div{padding:14px 16px;min-width:0}
+.tiles b{font-size:27px}
+.tiles span{font-size:12.5px}
+@media (max-width:1100px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tiles span{white-space:normal}}
+@media (max-width:640px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* contents: a numbered colour block, not a sticky pill bar (user 12-03) */
+.toc{position:static;display:block;background:var(--ink);color:#fff;border-radius:22px;padding:20px 26px 22px;margin:34px 0 0;backdrop-filter:none}
+.toc>b{display:block;font:700 13px/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:#9aa0a6;margin-bottom:14px}
+.toc ol{list-style:none;margin:0;padding:0}
+.toc>ol{columns:3;column-gap:34px}
+.toc li{break-inside:avoid}
+.toc ol ol{margin:2px 0 4px 30px}
+.toc a{display:flex;gap:10px;align-items:baseline;background:none;padding:5px 0;border-radius:0;color:#fff;font:500 15px/1.35 Inter,sans-serif}
+.toc ol ol a{font-size:14px;color:#d6d6d6;padding:3px 0}
+.toc a i{font:700 13px/1 'JetBrains Mono',monospace;font-style:normal;color:var(--org);min-width:22px}
+.toc a:hover{background:none;color:var(--org)}
+@media (max-width:760px){.toc>ol{columns:1}}
+/* appendix */
+.back a{font:600 13px/1 'JetBrains Mono',monospace;color:var(--ink);background:var(--soft);padding:9px 14px;border-radius:999px;display:inline-block}
+h1.small{font:700 clamp(34px,5vw,56px)/1 'Space Grotesk',sans-serif;letter-spacing:-.03em;margin:22px 0 12px}
+.tbl td:nth-child(4),.tbl td:nth-child(6){color:var(--org);font-weight:700}
+.tbl tr:hover td{background:var(--soft)}
+.tbl th{font-weight:700;color:var(--mut);text-transform:none}
+.toc,.toc a{text-transform:none;letter-spacing:normal}.toc>b{text-transform:uppercase;letter-spacing:.08em}
+section h2,section h3,section h3.sub{max-width:none}
+.links{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 22px}
+.links .lk{display:inline-flex;align-items:center;gap:9px;padding:13px 22px;border-radius:999px;background:var(--ink);color:#fff;font:600 15.5px/1 'JetBrains Mono',monospace;text-decoration:none}
+.links .lk:hover{background:var(--org);color:var(--ink)}
+.codelink{margin:-4px 0 16px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.codelink a{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:999px;border:1.5px solid var(--ink);color:var(--ink);font:500 13px/1 'JetBrains Mono',monospace;text-decoration:none}
+.codelink a b{font-weight:700}.codelink a i{font-style:normal;color:var(--org);font-weight:700}
+.codelink a:hover{background:var(--ink);color:#fff}.codelink small{font-size:13px;color:var(--mut)}
+.principles.oss a{display:block;text-decoration:none;color:inherit}.principles.oss em{display:block;margin-top:8px;font:600 12.5px/1 'JetBrains Mono',monospace;font-style:normal;color:var(--org)}
+.principles.oss a:hover b{color:var(--org)}
+.bib{position:relative;background:#f4f4f2;border-radius:14px;padding:16px 18px;overflow-x:auto}
+.bib pre{margin:0;font:500 13px/1.6 'JetBrains Mono',monospace;color:var(--ink);white-space:pre}
+.bib .copy{position:absolute;top:10px;right:10px;border:0;border-radius:999px;padding:7px 14px;background:var(--ink);color:#fff;font:600 12px/1 'JetBrains Mono',monospace;cursor:pointer}
+.principles.oss a{background:var(--soft);border-radius:16px;padding:14px 16px}
+.byline{margin:0 0 22px}
+.byline .authors{font-size:17px;line-height:2;margin:0;color:var(--ink);max-width:none}
+.byline .authors a{color:var(--ink);font-weight:600;text-decoration:none;border-bottom:1.5px solid var(--org)}
+.byline .au{display:inline-block;white-space:nowrap}
+.byline .cm{margin-right:2px}
+.byline .aff{height:13px;width:auto;vertical-align:.55em;margin-left:3px}
+.byline .aff-ind{width:12px;height:12px;color:#8a8f96}
+.byline sup{font-size:12px;color:var(--org);font-weight:800;margin-left:1px}
+.byline .anote{font-size:13px;line-height:1.5;color:var(--mut);margin:6px 0 0;max-width:none;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 28px}
+.byline .anote .ast{color:var(--org);font-weight:800;margin-right:3px}
+.byline .anote .ct{text-align:right}
+.byline .anote a{color:var(--mut)}
+/* brand colours, in author order; each mark cropped to its ink so the heights match, the row centred on one line */
+.logos{display:flex;align-items:center;flex-wrap:wrap;gap:14px 44px;margin:18px 0 0;height:auto}
+.logos img{width:auto;display:block}
+.logos .lg-uiuc{height:24px}.logos .lg-rhoda{height:29px}.logos .lg-google{height:28px;transform:translateY(1px)}.logos .lg-amazon{height:29px;transform:translateY(4px)}
+.logos .lg-berkeley{height:30px;transform:translateY(-1px)}.logos .lg-uiuc{height:26px}.logos .lg-amazon{height:27px}
+.pnode.pin{border:2.5px solid var(--ink);background:#fff}
+.logos .lg-meta{height:26px}.byline .aff-meta{height:11px;vertical-align:.7em}
+.byline .anote .ast.sp{margin-left:22px}
+.links .lk .hf{font-size:16px;line-height:1}
+.logos .lg-rochester{height:30px}.logos .lg-utaustin{height:34px}.byline .aff-ut{height:10px;vertical-align:.75em}
+.obj{background:#f6f6f4;border-radius:16px;padding:14px 20px;margin:14px 0 6px}
+.obj .objh{margin:6px 0;max-width:none}
+.obj mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden;margin:10px 0!important}
+.obj mjx-container[display="true"]{font-size:115%}
+.logos .lg-nu{height:20px}.byline .aff-nu{height:12px;border-radius:2px}
+.objt{border-collapse:collapse;width:100%;margin:8px 0 10px;font-size:13.5px}
+.objt th,.objt td{text-align:left;padding:7px 10px;border-bottom:1px solid #e3e3df;vertical-align:top}
+.objt th{font:600 12px/1.2 'JetBrains Mono',monospace;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.objt td:first-child{font-weight:600;white-space:nowrap}
+.obj .objl{margin:4px 0 6px;padding-left:20px;font-size:14px;line-height:1.7}
+/* 2.x sub-headings: black and a step larger, the number in orange (user 12-03: the grey was too faint) */
+section h3.sub{color:var(--ink);font-size:27px}
+section h3.sub .n{color:var(--org);margin-right:.3em}
+/* small print folded under a "Details" toggle, closed by default (user 12-03) */
+details.capd{margin:6px 0 14px}
+details.capd>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:600 12.5px/1 'JetBrains Mono',monospace;color:var(--mut)}
+details.capd>summary::-webkit-details-marker{display:none}
+details.capd>summary::before{content:"\25B8";font-size:13px;transition:transform .15s}
+details.capd[open]>summary::before{transform:rotate(90deg)}
+details.capd>summary:hover{color:var(--ink)}
+details.capd>.cap,details.capd>.pnote{margin-top:8px}
+/* pipeline boxes without subtitles: shorter (user 12-03) */
+.pnode{padding:12px 14px;gap:2px}
+.pnode em.px,.pnode strong.ptot{padding-top:10px}
+/* card descriptions in black, not grey (user 12-03: the small grey text was unreadable) */
+.principles p{color:var(--ink)}
+</style>
+<script>window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]] }, svg: { fontCache: "global" } };</script><script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script></head>
+<body>
+<div class="wrap">
+<h1>FlashRobo:</h1>
+<p class="tagline" id="tagline">Your VLM is a Robot Policy via <em>Real-Time Reasoning</em></p>
+<div class="byline"><p class="authors"><span class="au"><a href="https://xiyuanyang45.github.io/">Xiyuan Yang</a><img class="aff" src="assets/logos/i-uiuc.png" alt="" title="University of Illinois Urbana-Champaign"><sup>†</sup></span><span class="cm">,</span> <span class="au">Lingjie Chen<img class="aff" src="assets/logos/i-uiuc.png" alt="" title="University of Illinois Urbana-Champaign"><sup>†</sup></span><span class="cm">,</span> <span class="au">Pinxin Liu<img class="aff" src="assets/logos/i-rochester.svg" alt="" title="University of Rochester"><sup>†</sup></span><span class="cm">,</span> <span class="au">Shentao Yang<img class="aff aff-ut" src="assets/logos/i-utaustin.svg" alt="" title="The University of Texas at Austin"></span><span class="cm">,</span> <span class="au">Tianxin Wei<img class="aff aff-meta" src="assets/logos/i-meta.svg" alt="" title="Meta"></span><span class="cm">,</span> <span class="au">Xuying Ning<img class="aff" src="assets/logos/i-uiuc.png" alt="" title="University of Illinois Urbana-Champaign"></span><span class="cm">,</span> <span class="au">Yuejia Li<img class="aff" src="assets/logos/i-berkeley.svg" alt="" title="University of California, Berkeley"></span><span class="cm">,</span> <span class="au">Jing Lyu<span title="Independent researcher"><svg class="aff aff-ind" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5" r="3.2" fill="currentColor"/><path d="M2 15c0-3.6 2.7-5.6 6-5.6s6 2 6 5.6z" fill="currentColor"/></svg></span></span><span class="cm">,</span> <span class="au">Jianshu Zhang<img class="aff aff-nu" src="assets/logos/i-northwestern.png" alt="" title="Northwestern University"></span><span class="cm">,</span> <span class="au">Hanghang Tong<img class="aff" src="assets/logos/i-uiuc.png" alt="" title="University of Illinois Urbana-Champaign"><sup>*</sup></span><span class="cm">,</span> <span class="au">Jingrui He<img class="aff" src="assets/logos/i-uiuc.png" alt="" title="University of Illinois Urbana-Champaign"><sup>*</sup></span><span class="cm">,</span> <span class="au">Zhenyu Liao<span title="Independent researcher"><svg class="aff aff-ind" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5" r="3.2" fill="currentColor"/><path d="M2 15c0-3.6 2.7-5.6 6-5.6s6 2 6 5.6z" fill="currentColor"/></svg></span><sup>*</sup></span></p>
+<p class="anote"><span><b class="ast">†</b>Equal contribution<b class="ast sp">*</b>Corresponding authors</span><span class="ct">Contact: <a href="mailto:xiyuany4@illinois.edu">xiyuany4@illinois.edu</a>, <a href="mailto:lingjie7@illinois.edu">lingjie7@illinois.edu</a>, <a href="mailto:liaozhenyu2004@gmail.com">liaozhenyu2004@gmail.com</a></span></p>
+<div class="logos"><img class="lg-uiuc" src="assets/logos/uiuc.png" alt="University of Illinois Urbana-Champaign" title="University of Illinois Urbana-Champaign"><img class="lg-rochester" src="assets/logos/rochester.svg" alt="University of Rochester" title="University of Rochester"><img class="lg-utaustin" src="assets/logos/utaustin.svg" alt="The University of Texas at Austin" title="The University of Texas at Austin"><img class="lg-meta" src="assets/logos/meta.svg" alt="Meta" title="Meta"><img class="lg-berkeley" src="assets/logos/berkeley.svg" alt="University of California, Berkeley" title="University of California, Berkeley"><img class="lg-nu" src="assets/logos/northwestern.svg" alt="Northwestern University" title="Northwestern University"></div></div>
+<div class="links"><a class="lk" href="https://github.com/xiyuanyang45/FlashRobo"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Code</a><a class="lk" href="https://xiyuanyang45.github.io/FlashRobo/"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 12h19M12 2.5c2.8 3 2.8 16 0 19M12 2.5c-2.8 3-2.8 16 0 19" fill="none" stroke="currentColor" stroke-width="2"/></svg>Webpage</a><a class="lk" href="https://huggingface.co/DCTR/FlashRobo-27B"><span class="hf" aria-hidden="true">🤗</span>Models</a><a class="lk" href="#cite"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 3h10l4 4v14H5z M15 3v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>BibTeX</a></div>
+<div class="tiles">
+  <div><b><i data-fact="hz"></i> Hz</b><span>Policy Frequency with Reasoning</span></div>
+  <div><b>1,000+ TPS</b><span>Reasoning Speed per Request</span></div>
+  <div><b>0.75 s</b><span>Median Decision Time with Reasoning</span></div>
+  <div><b>33.3%</b><span>Zero-Shot Success on RoboLab</span></div>
+</div>
+<div class="more-wrap">
+<details class="more" data-name="video demos" open><summary><b>Video Demos</b><span>LIBERO · RoboLab &nbsp;·&nbsp; simulation, replayed at measured speed</span><em></em></summary>
+<div class="grid" id="demos"><div class="demo" data-ep="moka"></div><div class="demo" data-ep="lab_bowls"></div></div></details>
+<details class="more" data-name="more demos"><summary><b>More Demos</b><span>LIBERO-Pro · RoboDojo (two arms) &nbsp;·&nbsp; simulation, replayed at measured speed</span><em></em></summary>
+<div class="grid"><div class="demo" data-ep="mugs"></div><div class="demo" data-ep="dojo_align"></div></div></details>
+</div>
+
+<nav class="toc"><b>Contents</b><ol>
+  <li><a href="#tldr"><i>·</i>TL;DR</a></li>
+  <li><a href="#built"><i>1</i>What We Built</a></li>
+  <li><a href="#parts"><i>2</i>FlashRobo</a><ol>
+    <li><a href="#post"><i>2.1</i>Efficient Reasoning</a></li><li><a href="#draft"><i>2.2</i>Multi-Token Prediction</a></li><li><a href="#mk"><i>2.3</i>Deployment Optimization</a></li></ol></li>
+  <li><a href="#pear"><i>3</i>End-to-End Time Analysis</a></li>
+  <li><a href="#baselines"><i>4</i>Generalization Analysis</a></li>
+  <li><a href="#setup"><i>5</i>Setup and Metrics</a></li>
+  <li><a href="#open"><i>6</i>Open Source</a></li>
+  <li><a href="#cite"><i>·</i>Citation</a></li>
+  <li><a href="#refs"><i>·</i>References</a></li>
+  <li><a href="appendix.html"><i>·</i>Appendix</a></li>
+</ol></nav>
+
+<section id="tldr"><h2>TL;DR</h2>
+<p class="tldr">Open VLMs have shown strong performance and generalization on embodied benchmarks such as LIBERO<sup class="cite">[<a href="#ref-3">3</a>]</sup>, LIBERO-Pro<sup class="cite">[<a href="#ref-4">4</a>]</sup>, RoboDojo<sup class="cite">[<a href="#ref-5">5</a>]</sup> and RoboLab<sup class="cite">[<a href="#ref-6">6</a>]</sup><sup class="cite">[<a href="#ref-1">1</a>, <a href="#ref-2">2</a>]</sup>. But they often think too much (<b>3,200+ reasoning tokens on average</b>), leading to <b>4 s+ of latency per action</b>, even when served on GB300s<sup class="cite">[<a href="#ref-1">1</a>]</sup>. In this work we propose <b>FlashRobo</b>, a general VLM-policy framework that enables open VLMs to reason and operate in near real time: we achieve a policy <b>above 1 Hz</b>, and <b>half of all decisions are made in under 0.75 s</b> with full chains of thought. Our framework has <b>three core components</b>: <b class="cn">①</b> a post-training recipe for efficient reasoning<sup class="cite">[<a href="#ref-7">7</a>]</sup>, <b class="cn">②</b> a recipe for training a dedicated draft model for multi-token prediction<sup class="cite">[<a href="#ref-8">8</a>, <a href="#ref-9">9</a>]</sup>, and <b class="cn">③</b> design guidelines for a megakernel<sup class="cite">[<a href="#ref-10">10</a>]</sup>. <b>We release the whole pipeline with all three components</b>, so that it can be applied to any open VLM.</p>
+</section>
+
+<section id="built"><h2>1 What We Built</h2>
+<p>FlashRobo keeps the policy a native VLM: it reads camera views and the arm state, writes its reasoning, and ends each turn with one JSON move. Nothing is added to the model beyond the classical ReAct loop<sup class="cite">[<a href="#ref-11">11</a>]</sup>; what changes, and is accelerated, is how much it needs to write and how fast it writes it.</p>
+<div class="pipe">
+  <div class="pnode pin"><span>Open VLM</span><b>Qwen3.8-27B-PEAR</b></div><i>→</i>
+  <a class="pnode p1" href="#post"><span>①</span><b>Efficient-Reasoning Post-Training</b><em class="px">2.4× fewer tokens</em></a><i>→</i>
+  <a class="pnode p2" href="#draft"><span>②</span><b>Multi-Token Prediction</b><em class="px">3.5× faster decoding</em></a><i>→</i>
+  <a class="pnode p3" href="#mk"><span>③</span><b>Deployment Optimization</b><em class="px">1.7× faster decoding (1,000+ TPS)</em></a><i>→</i>
+  <div class="pnode pout"><span>Result</span><b>Real-Time Reasoning Policy</b><strong class="ptot">~14×*</strong></div>
+</div>
+<details class="capd"><summary>Details</summary><p class="pnote">* Thinking time per LIBERO decision against PEAR without acceleration (BF16, no draft model, no custom kernels): 2.4 × 3.5 × 1.7 ≈ 14, each factor measured on its own. Against PEAR accelerated (DFlash2 + megakernel, GB300) it is 3.4× (Figure 1).</p></details>
+<figure class="fig" id="f-round"><figcaption class="ft"><b>Figure 1.</b> Running time statistics (avg., LIBERO).</figcaption>
+<div class="plot"><div class="chart" data-chart="f-round"></div></div><details class="capd"><summary>Details</summary><p class="cap">One decision round = generating the reasoning + executing the move (13.7 control steps at 20 Hz on average); the time to the first token (0.3 s) is the same for all three and left out. PEAR: 3.23k thinking tokens per round; top bar without acceleration (BF16, no draft model, no custom kernels) at 177 tok/s (= 1,054 ÷ (3.5 × 1.7), the speed that the measured gains of multi-token prediction and the megakernel imply); “PEAR, accelerated” = its published deployment (GB300 + DFlash2 + megakernel) at 747 tok/s (PEAR paper). FlashRobo: 1.36k tokens on average over 26,435 rounds of our LIBERO runs (median 454), at 1,054 tok/s, the measured TP2 megakernel speed at 15k context. Execution time is the same for all three.</p></details></figure>
+</section>
+
+<section id="parts"><h2>2 FlashRobo</h2></section>
+<section id="post"><h3 class="sub"><span class="n">2.1</span>Efficient Reasoning: 0.58× Tokens, +4.4 pp Success</h3>
+<p class="codelink"><a href="https://github.com/xiyuanyang45/FlashRobo/tree/main/1_post_training"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code: <b>1_post_training/</b></span><i>→</i></a></p>
+<p>We post-train PEAR-27B with RL on LIBERO and RoboDojo only. At a 128k budget FlashRobo-27B writes <b>0.55–0.58× the tokens of PEAR-27B on the three LIBERO / RoboDojo benchmarks and 0.74× on RoboLab</b> (~40% fewer on average), and raises the success rate by <b>+4.4 pp on average</b> over the eight benchmark × budget pairs of Figure 3 (only RoboDojo at 128k is lower, −1.8 pp, within noise). The tighter the budget, the larger the gain: <b>+14.1 pp on RoboDojo at 64k</b>.</p>
+<div class="scen">
+  <div class="sc s-fit"><b>Fit</b><span><span class="bchip s-fit">LIBERO</span><span class="bchip s-fit">RoboDojo</span></span><p>The training tasks themselves.</p></div>
+  <div class="sc s-unseen"><b>Unseen Tasks</b><span><span class="bchip s-unseen">LIBERO-Pro</span></span><p>Familiar scenes and arm; new instructions, swapped objects, moved layouts.</p></div>
+  <div class="sc s-ood"><b>Unseen Arm + Unseen Tasks</b><span><span class="bchip s-ood">RoboLab</span></span><p>A different robot (Franka + Robotiq), new scenes, 120 tasks never seen.</p></div>
+</div>
+<figure class="fig" id="f-tok"><figcaption class="ft"><b>Figure 2.</b> Average tokens per episode: FlashRobo-27B vs PEAR-27B.</figcaption>
+<div class="plot"><div class="seg" data-for="f-tok"><button data-v="64k" class="on">64k budget</button><button data-v="128k">128k budget</button></div><div class="chart" data-chart="f-tok"></div></div><details class="capd"><summary>Details</summary><p class="cap">Generated tokens per episode, failures included; the label is FlashRobo-27B's tokens as a fraction of PEAR-27B's. Rows are coloured by test setting. Toggle the generation budget at the top right. PEAR-27B evaluated by us; FlashRobo-27B on LIBERO, LIBERO-Pro and RoboLab by our co-author's B200 runs (two repeats), on RoboDojo by our A100 run.</p></details></figure>
+<figure class="fig" id="f-budget"><figcaption class="ft"><b>Figure 3.</b> Average success rate: FlashRobo-27B vs PEAR-27B.</figcaption>
+<div class="plot"><div class="seg" data-for="f-budget"><button data-v="64k" class="on">64k budget</button><button data-v="128k">128k budget</button></div><div class="chart" data-chart="f-budget"></div></div><details class="capd"><summary>Details</summary><p class="cap">Success rate at a 128k or 64k generation budget (toggle at top right); green = FlashRobo-27B minus PEAR-27B, in percentage points (pp). Each benchmark has its own y axis (a zigzag marks one that does not start at 0); bars below the axis start are short stubs. Grey bars are published results. π0.5<sup class='cite'>[<a href='#ref-20'>20</a>]</sup>: LIBERO and LIBERO-Pro from<sup class='cite'>[<a href='#ref-1'>1</a>]</sup>, RoboDojo on our two tasks from<sup class='cite'>[<a href='#ref-18'>18</a>]</sup>, RoboLab from<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>. DreamZero<sup class='cite'>[<a href='#ref-19'>19</a>]</sup>: LIBERO from<sup class='cite'>[<a href='#ref-15'>15</a>]</sup>, RoboLab from<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>. ‡ No DreamZero result exists on RoboDojo; the WAM bar is OpenWAM-α<sup class='cite'>[<a href='#ref-21'>21</a>]</sup> on our two tasks<sup class='cite'>[<a href='#ref-18'>18</a>]</sup>. † From<sup class='cite'>[<a href='#ref-16'>16</a>]</sup>, on four selected conditions rather than our four perturbation types. 256k results are in the appendix.</p></details></figure>
+<p><b>How.</b> A short failed grasp teaches nothing; a short <i>successful</i> one shows which parts of the reasoning can be dropped. The policy makes eight attempts from the same scene; among the successes, the cheapest earns the full reward and longer ones earn less, down to a floor; failures earn zero. Cost counts generated tokens plus a charge per action round, so splitting the same thinking over more turns does not pay. <b>Adapt</b> turns the length pressure on only once more than half of the eight attempts succeed, so a rare, long recovery still earns full reward.</p>
+<div class="obj"><p class="objh"><b>Reward.</b> The policy tries each scene 8 times; \(p\) is the fraction of the 8 that succeed. A failure gets 0. A success \(i\) gets</p>
+\[ r_i = 1 - \lambda(p)\,\Bigl(1 - \max\Bigl(f,\ \frac{L_{\min}}{L_i}\Bigr)\Bigr) \]
+<ul class="objl">
+<li>\(L_i\): the attempt's length, generated tokens plus a fixed cost per action round</li>
+<li>\(L_{\min}\): the length of the shortest success among the 8</li>
+<li>\(\lambda(p)\): how much length counts: 0 while at most half succeed, rising to 1 when all 8 succeed</li>
+<li>\(f\): the floor, 0.6 on LIBERO and 0.75 on RoboDojo</li>
+</ul>
+<p class="objh">So the shortest success always gets 1, and longer successes get less only once the group mostly succeeds, never below \(f\). The rewards are then compared within the 8 (GRPO).</p></div>
+<details class="more-text"><summary>Settings</summary><p>\(c = 900\) tokens per round on LIBERO and 2,500 on RoboDojo; \(f = 0.60\) on LIBERO and 0.75 on RoboDojo. LoRA (rank 64, alpha 128), learning rate \(2\times10^{-5}\), 12 groups of 8 per step, 76 steps on one adapter. Training budgets 64k (LIBERO) and 96k (RoboDojo) tokens per episode.</p></details>
+</section>
+
+<section id="draft"><h3 class="sub"><span class="n">2.2</span>Multi-Token Prediction: Acceptance Length 4.06, 3.5× Faster Decoding</h3>
+<p class="codelink"><a href="https://github.com/xiyuanyang45/FlashRobo/tree/main/2_multi_token_prediction"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code: <b>2_multi_token_prediction/</b></span><i>→</i></a></p>
+<p>A small draft model proposes a block of tokens and the 27B model verifies them in one pass (DFlash multi-token prediction<sup class="cite">[<a href="#ref-22">22</a>, <a href="#ref-9">9</a>]</sup>). Every accepted token is one the big model did not have to generate alone. Fine-tuned on FlashRobo-27B's own rollouts, our drafter accepts <b>4.06 tokens per verification step</b>, against 3.2 for Inco's DFlash2 drafter<sup class="cite">[<a href="#ref-12">12</a>]</sup> used in the PEAR paper<sup class="cite">[<a href="#ref-1">1</a>]</sup> and 4.04 for the PEAR team's retrained one<sup class="cite">[<a href="#ref-13">13</a>]</sup>, and decodes <b>3.5× faster than plain autoregressive decoding</b> in SGLang<sup class="cite">[<a href="#ref-14">14</a>]</sup>.</p>
+<figure class="fig" id="f-al"><figcaption class="ft"><b>Figure 4.</b> Avg acceptance length of our draft model.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-al"></div></div><details class="capd"><summary>Details</summary><p class="cap">Acceptance length of three drafters on the same 27B policy, all measured by us. The PEAR paper<sup class='cite'>[<a href='#ref-1'>1</a>]</sup> used Inco's original DFlash2<sup class='cite'>[<a href='#ref-12'>12</a>]</sup> (3.2); the PEAR team released a retrained drafter on 2026-11-19<sup class='cite'>[<a href='#ref-13'>13</a>]</sup> (4.04). Ours is Inco's drafter fine-tuned on FlashRobo-27B's own rollouts; its 4.06 is token-weighted over 44,623 decision rounds on LIBERO and LIBERO-Pro; on a fixed 64-request benchmark the three newer drafters are within noise (3.96–4.04).</p></details></figure>
+<div class="twofig narrow"><figure class="fig" id="f-alctx"><figcaption class="ft"><b>Figure 5.</b> Acceptance by context length.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-alctx"></div></div><details class="capd"><summary>Details</summary><p class="cap">Our drafter on our policy's rounds, grouped by the prompt length of the round; the number of rounds per group in the tooltip. Long contexts are harder to draft.</p></details></figure>
+<figure class="fig" id="f-dsp"><figcaption class="ft"><b>Figure 6.</b> Speed-up ratio.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-dsp"></div></div><details class="capd"><summary>Details</summary><p class="cap">SGLang on 2× H100 (TP2), our drafter vs autoregressive decoding, per round, by context length, on PEAR-27B's LIBERO rounds (3.40× overall; 3.54× on FlashRobo-27B's rounds).</p></details></figure></div>
+</section>
+
+<section id="mk"><h3 class="sub"><span class="n">2.3</span>Deployment Optimization: 1.7× Faster than SGLang, Achieving 1,000+ TPS</h3>
+<p class="codelink"><a href="https://github.com/xiyuanyang45/FlashRobo/tree/main/3_deployment"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span>Code: <b>3_deployment/</b></span><i>→</i></a></p>
+<p><b>Where the time goes.</b> At batch size one, a decoding step of a 27B model is only a few milliseconds of computation, but a standard serving engine cuts it into many small kernels. In SGLang<sup class="cite">[<a href="#ref-14">14</a>]</sup> on 2× B300, one multi-token prediction step (draft + verify) runs <b>about 1,300 GPU kernels, 83% of them shorter than 10 µs</b> (median 4.4 µs), and each kernel boundary costs launch, synchronisation and host scheduling time. A step takes 8.2 ms; the same step in one fused kernel takes 4.6 ms (Figure 7).</p>
+<figure class="fig" id="f-launch"><figcaption class="ft"><b>Figure 7.</b> Time per decoding step: many small kernels vs one.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-launch"></div></div><details class="capd"><summary>Details</summary><p class="cap">Batch size one, 2× B300, same NVFP4 model and drafter. Step time = accepted tokens per step ÷ end-to-end tokens per second (SGLang with DFlash 3.91 / 479; megakernel 3.88 / 842). Kernel counts from a profiler trace of 30 SGLang steps. The 3.6 ms overhead is the difference of the two step times, not measured on its own.</p></details></figure>
+<p><b>How we fuse it.</b> We run the whole step, every layer of the 27B model and of the draft, as <b>one persistent kernel</b>. It builds on PEAR's open-source megakernel code<sup class="cite">[<a href="#ref-1">1</a>, <a href="#ref-10">10</a>]</sup>, which we extended to <b>tensor parallelism across two GPUs</b> and run with our model:</p>
+<div class="principles">
+  <div><b>One Kernel per Step</b><p>No kernel launches, no host round trips.</p></div>
+  <div><b>Split across GPUs</b><p>Each GPU holds half of every layer.</p></div>
+  <div><b>Swap Partial Sums</b><p>Small exchanges over NVLink, not full activations.</p></div>
+  <div><b>Low-Precision Weights</b><p>NVFP4 weights, BF16 KV cache, draft in the same kernel.</p></div>
+</div>
+<p><b>Result.</b> <b>1,000+ TPS</b> (generated tokens per second, one request, 2× B300) on prompts up to 16k tokens, where the measured mean is 1,010–1,154 TPS across the four benchmarks (Figure 9). Averaged over whole episodes, whose prompts grow to 64k, it is 803–880 TPS end to end, against <b>423–534 for SGLang</b> with the same weights and drafter (Figure 8).</p>
+<figure class="fig" id="f-e2e"><figcaption class="ft"><b>Figure 8.</b> End-to-end decoding speed, same GPUs.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-e2e"></div></div><details class="capd"><summary>Details</summary><p class="cap">Generated tokens per second per request, end to end, on the same 2× B300 with the same NVFP4 model; the range spans the four benchmarks' replays. Plain SGLang (top row) is the SGLang (with DFlash) speed divided by the 3.4–3.5× that DFlash gives over plain decoding on 2× H100 (TP2, measured).</p></details></figure>
+<figure class="fig" id="f-ctx"><figcaption class="ft"><b>Figure 9.</b> Decoding speed vs context length.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-ctx"></div></div><details class="capd"><summary>Details</summary><p class="cap">TP2 megakernel on 2× B300, by benchmark (each with its measured acceptance length); dots: our final measured throughput every 2k tokens over 0–64k context; dashed lines: fit of step time = a + b × context.</p></details></figure>
+<p><b>Design in detail.</b> One launch runs the 27B target model (3.19 ms) and the draft (0.53 ms) back to back; on two GPUs each holds half of every layer's attention heads and MLP columns and swaps partial sums with the other over NVLink after each layer.</p>
+</section>
+
+<section id="pear"><h2>3 End-to-End Time Analysis</h2>
+<figure class="fig" id="f-water"><figcaption class="ft"><b>Figure 10.</b> Where the speed-up comes from.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-water"></div></div><details class="capd"><summary>Details</summary><p class="cap">Seconds of thinking per LIBERO decision (3.23k tokens per round for PEAR-27B, 1.36k for FlashRobo-27B), adding one component at a time; the label is the speed-up over the top bar. Top: PEAR-27B without acceleration (BF16, no draft model, no custom kernels) at 177 tok/s = 1,054 ÷ (3.5 × 1.7), the speed that the measured gains of multi-token prediction and the megakernel imply. Second: PEAR-27B accelerated as published<sup class='cite'>[<a href='#ref-1'>1</a>]</sup>, with DFlash2 multi-token prediction and its megakernel on a GB300 (747 tok/s). The time to the first token (0.3 s) is the same for all and left out. The multi-token-prediction step is an estimate (PEAR's speed scaled by the acceptance length); the other steps use measured speeds. The last step runs on 2× B300 (two GPUs, tensor parallel); the earlier steps keep PEAR's single GB300.</p></details></figure>
+<figure class="fig" id="f-hz"><figcaption class="ft"><b>Figure 11.</b> Decisions per second, with reasoning (median).</figcaption>
+<div class="plot"><div class="chart" data-chart="f-hz"></div></div><details class="capd"><summary>Details</summary><p class="cap">Decisions per second of the median round, first token (0.3 s) + thinking. PEAR-27B accelerated (DFlash2 + megakernel, GB300, 747 tok/s<sup class='cite'>[<a href='#ref-1'>1</a>]</sup>): median 1,185 tokens per round over 16,964 LIBERO rounds and 1,952 over 5,619 RoboDojo rounds of our PEAR-27B runs. FlashRobo-27B at the measured TP2 megakernel speed (1,054 tok/s LIBERO, 970 RoboDojo): median 454 tokens over 26,435 LIBERO rounds and 948 over 5,457 RoboDojo rounds.</p></details></figure>
+<p>The three components stack up: thinking time per LIBERO decision drops from <b>18.2 s to 1.3 s (14× less)</b> against PEAR-27B without acceleration, and from <b>4.3 s to 1.3 s (3.4× less)</b> against PEAR-27B accelerated with DFlash2 and its megakernel on a GB300 (Figure 10). The median FlashRobo-27B decision takes <b>0.73 s on LIBERO (1.4 per second, 2.6× PEAR-27B accelerated)</b> and 1.3 s on RoboDojo (0.78 per second, 2.3×) (Figure 11).</p>
+</section>
+
+<section id="baselines"><h2>4 Generalization Analysis</h2>
+<p>All results in this section use a 128k generation budget; PEAR-27B and FlashRobo-27B are our own runs, π0.5 is the published number. π0.5 is trained on LIBERO demonstrations and stays ahead on the training tasks (Figure 12). <b>As soon as the task changes, the picture flips</b>: on LIBERO-Pro FlashRobo-27B reaches 63.6%, <b>+10.3 points over π0.5</b> and +1.0 over PEAR-27B (Figure 13); on RoboLab, with an arm and tasks it never saw, it reaches 33.3%, <b>+5.3 over π0.5</b> and +1.6 over PEAR-27B (Figure 14).</p>
+<h3><span class="bchip s-fit">Fit</span> On the training tasks</h3>
+<figure class="fig" id="f-bl"><figcaption class="ft"><b>Figure 12.</b> Average success rate on LIBERO.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-bl"></div></div><details class="capd"><summary>Details</summary><p class="cap">π0.5 as reported in the PEAR paper<sup class='cite'>[<a href='#ref-1'>1</a>]</sup>; PEAR-27B (2,000 episodes) and FlashRobo-27B (4,000 episodes, two repeats) are our runs.</p></details></figure>
+<h3><span class="bchip s-unseen">Unseen Tasks</span> New instructions in familiar scenes</h3>
+<figure class="fig" id="f-bp"><figcaption class="ft"><b>Figure 13.</b> Average success rate on LIBERO-Pro (mean of four perturbations).</figcaption>
+<div class="plot"><div class="chart" data-chart="f-bp"></div></div><details class="capd"><summary>Details</summary><p class="cap">π0.5 as reported in the PEAR paper<sup class='cite'>[<a href='#ref-1'>1</a>]</sup> (2,000 episodes per perturbation); PEAR-27B (1,600 episodes) and FlashRobo-27B (3,200 episodes) are our runs on the same four perturbations. The green numbers are FlashRobo-27B's gain over each.</p></details></figure>
+<h3><span class="bchip s-ood">Unseen Arm + Unseen Tasks</span> RoboLab</h3>
+<figure class="fig" id="f-bl2"><figcaption class="ft"><b>Figure 14.</b> Average success rate on RoboLab-120, zero-shot.</figcaption>
+<div class="plot"><div class="chart" data-chart="f-bl2"></div></div><details class="capd"><summary>Details</summary><p class="cap">A Franka + Robotiq arm and 120 tasks that none of our training saw. π0.5 from the RoboLab leaderboard<sup class='cite'>[<a href='#ref-17'>17</a>]</sup>; PEAR-27B (120 episodes) and FlashRobo-27B (240 episodes) are our runs. The green numbers are FlashRobo-27B's gain over each.</p></details></figure>
+</section>
+
+<section id="setup"><h2>5 Setup and Metrics</h2>
+<p><b>Success</b> = successful episodes / attempted. <b>Tokens per episode</b> = all generated tokens over the episode, failures included. <b>Generation budget</b> = maximum tokens per episode (64k / 128k here; 256k in the appendix). <b>Decision rate</b> = rounds / seconds of first token + thinking. <b>Timing</b>: recorded episodes re-timed at speeds measured on 2× B300 (TP2 megakernel: step time 3.75 ms + 0.0052 ms per 1k context tokens, about 4 tokens per step); not a live closed-loop measurement.</p>
+</section>
+
+<section id="open"><h2>6 Open Source</h2>
+<p>Code is in one repository, <a href="https://github.com/xiyuanyang45/FlashRobo">github.com/xiyuanyang45/FlashRobo</a>, one folder per component; the models are on Hugging Face: <a href="https://huggingface.co/DCTR/FlashRobo-27B">FlashRobo-27B</a>, <a href="https://huggingface.co/DCTR/FlashRobo-27B-NVFP4">FlashRobo-27B-NVFP4</a>, <a href="https://huggingface.co/DCTR/FlashRobo-27B-DFlash2">FlashRobo-27B-DFlash2</a>.</p>
+<div class="principles oss">
+  <a href="https://github.com/xiyuanyang45/FlashRobo/tree/main/1_post_training"><b>① Efficient Reasoning</b><p>RL recipe, success-conditioned length reward and Adapt, configs for LIBERO and RoboDojo.</p><em>1_post_training/ →</em></a>
+  <a href="https://github.com/xiyuanyang45/FlashRobo/tree/main/2_multi_token_prediction"><b>② Multi-Token Prediction</b><p>Drafter weights and the fine-tuning script on a policy's own rollouts.</p><em>2_multi_token_prediction/ →</em></a>
+  <a href="https://github.com/xiyuanyang45/FlashRobo/tree/main/3_deployment"><b>③ Deployment Optimization</b><p>Single-GPU and TP2 megakernel with the schedule builder; NVFP4 / FP8.</p><em>3_deployment/ →</em></a>
+  <a href="https://huggingface.co/DCTR/FlashRobo-27B"><b>Models</b><p>FlashRobo-27B (BF16), its NVFP4 deployment checkpoint and the DFlash2 drafter, on Hugging Face.</p><em>DCTR/FlashRobo-27B →</em></a>
+</div>
+</section>
+
+<section id="cite"><h2>Citation</h2>
+<div class="bib"><button type="button" class="copy" onclick="(async b=>{const t=b.nextElementSibling.textContent;try{await navigator.clipboard.writeText(t);b.textContent='Copied';}catch(e){const r=document.createRange();r.selectNodeContents(b.nextElementSibling);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent='Selected';}setTimeout(()=>b.textContent='Copy',1500);})(this)">Copy</button><pre>@misc{yang2026flashrobo,
+  title        = {FlashRobo: Your VLM is a Robot Policy via Real-Time Reasoning},
+  author       = {Yang, Xiyuan and Chen, Lingjie and Liu, Pinxin and Yang, Shentao and Wei, Tianxin and
+                  Ning, Xuying and Li, Yuejia and Lyu, Jing and Zhang, Jianshu and Tong, Hanghang and He, Jingrui and Liao, Zhenyu},
+  year         = {2026},
+  howpublished = {\url{https://xiyuanyang45.github.io/FlashRobo/}},
+  note         = {Code: https://github.com/xiyuanyang45/FlashRobo}
+}</pre></div>
+</section>
+
+<section id="refs"><h2>References</h2><ol class="refs"><li id="ref-1">PEAR: Training Reasoning Models in Simulation to Natively Use Real Robots. arXiv:2611.18562, 2026. <a href="https://arxiv.org/abs/2611.18562">arxiv.org/abs/2611.18562</a></li><li id="ref-2">MolinX Team. Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning. Technical report, 2026. <a href="https://huggingface.co/molinx-ai/Neso-27B">huggingface.co/molinx-ai/Neso-27B</a></li><li id="ref-3">B. Liu et al. LIBERO: Benchmarking Knowledge Transfer for Lifelong Robot Learning. arXiv:2306.03310, 2023. <a href="https://arxiv.org/abs/2306.03310">arxiv.org/abs/2306.03310</a></li><li id="ref-4">LIBERO-PRO: Towards Robust and Fair Evaluation of Vision-Language-Action Models Beyond Memorization. arXiv:2510.03827, 2025. <a href="https://arxiv.org/abs/2510.03827">arxiv.org/abs/2510.03827</a></li><li id="ref-5">RoboDojo benchmark. <a href="https://github.com/RoboDojo-Benchmark/RoboDojo">github.com/RoboDojo-Benchmark/RoboDojo</a></li><li id="ref-6">NVIDIA. RoboLab. <a href="https://github.com/NVlabs/RoboLab">github.com/NVlabs/RoboLab</a></li><li id="ref-7">Y. Sui et al. Stop Overthinking: A Survey on Efficient Reasoning for Large Language Models. arXiv:2503.16419, 2025. <a href="https://arxiv.org/abs/2503.16419">arxiv.org/abs/2503.16419</a></li><li id="ref-8">Y. Leviathan, M. Kalman, Y. Matias. Fast Inference from Transformers via Speculative Decoding. arXiv:2211.17192, 2022. <a href="https://arxiv.org/abs/2211.17192">arxiv.org/abs/2211.17192</a></li><li id="ref-9">Z Lab. DFlash. <a href="https://github.com/z-lab/dflash">github.com/z-lab/dflash</a></li><li id="ref-10">Hazy Research. Look Ma, No Bubbles! Designing a Low-Latency Megakernel for Llama-1B. 2025. <a href="https://hazyresearch.stanford.edu/blog/2025-05-27-no-bubbles">hazyresearch.stanford.edu/blog/2025-05-27-no-bubbles</a></li><li id="ref-11">S. Yao et al. ReAct: Synergizing Reasoning and Acting in Language Models. arXiv:2210.03629, 2022. <a href="https://arxiv.org/abs/2210.03629">arxiv.org/abs/2210.03629</a></li><li id="ref-12">Inco AI / Z Lab. Qwen3.8-27B-DFlash2 (DFlash2 draft model for Qwen3.8-27B). <a href="https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2">huggingface.co/z-lab/Qwen3.8-27B-DFlash2</a></li><li id="ref-13">MIT Han Lab (PEAR team). Qwen3.8-27B-PEAR-DFlash2, released 2026-11-19. <a href="https://huggingface.co/mit-han-lab/Qwen3.8-27B-PEAR-DFlash2">huggingface.co/mit-han-lab/Qwen3.8-27B-PEAR-DFlash2</a></li><li id="ref-14">L. Zheng et al. SGLang: Efficient Execution of Structured Language Model Programs. arXiv:2312.07104, 2023. <a href="https://arxiv.org/abs/2312.07104">arxiv.org/abs/2312.07104</a></li><li id="ref-15">Seeing Through the Illusion: Test-Time Scaling for World Action Models. arXiv:2611.03585, 2026. <a href="https://arxiv.org/abs/2611.03585">arxiv.org/abs/2611.03585</a></li><li id="ref-16">Cycle WAM: Coupling Action and Video through Cycle Consistency. arXiv:2611.04711, 2026. <a href="https://arxiv.org/abs/2611.04711">arxiv.org/abs/2611.04711</a></li><li id="ref-17">RoboLab leaderboard, RoboLab-120 overall (read 2026-12-03). <a href="https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html">research.nvidia.com/labs/srl/projects/robolab/leaderboard.html</a></li><li id="ref-18">RoboDojo leaderboard, RoboDojo-Sim per-task success rates (read 2026-12-03). <a href="https://robodojo-benchmark.com/leaderboard">robodojo-benchmark.com/leaderboard</a></li><li id="ref-19">World Action Models are Zero-shot Policies (DreamZero). arXiv:2602.15922, 2026. <a href="https://arxiv.org/abs/2602.15922">arxiv.org/abs/2602.15922</a></li><li id="ref-20">Physical Intelligence. π0.5: a Vision-Language-Action Model with Open-World Generalization. arXiv:2504.16054, 2025. <a href="https://arxiv.org/abs/2504.16054">arxiv.org/abs/2504.16054</a></li><li id="ref-21">OpenWAM Team. OpenWAM-α, RoboDojo-Sim entry (2026-09-05). <a href="https://robodojo-benchmark.com/leaderboard">robodojo-benchmark.com/leaderboard</a></li><li id="ref-22">Inco AI. DFlash2. <a href="https://inco.ai/blog/dflash2/">inco.ai/blog/dflash2</a></li></ol></section>
+<p class="appx">Full 256k results and throughput: <a href="appendix.html">appendix</a>.</p>
+</section>
+
+</div><script src="assets/eps/moka.js"></script><script src="assets/eps/mugs.js"></script><script src="assets/eps/pan.js"></script><script src="assets/eps/basket.js"></script><script src="assets/eps/lab_bowls.js"></script><script src="assets/eps/dojo_align.js"></script><script src="assets/player.js"></script><script>window.DRAFT = {"bench": [{"id": "libero", "name": "LIBERO", "scen": "fit", "n": "2,000"}, {"id": "dojo", "name": "RoboDojo", "scen": "fit", "n": "328"}, {"id": "pro", "name": "LIBERO-Pro", "scen": "unseen", "n": "1,600"}, {"id": "lab", "name": "RoboLab", "scen": "ood", "n": "120"}], "succ": {"64k": {"libero": [68.3, 73.1], "pro": [57.9, 62.8], "dojo": [52.1, 66.2], "lab": [20.0, 27.9]}, "128k": {"libero": [71.6, 74.3], "pro": [62.6, 63.6], "dojo": [71.3, 69.5], "lab": [31.7, 33.3]}, "256k": {"libero": [72.5, 74.5], "pro": [63.4, 63.7], "dojo": [72.6, 69.5], "lab": [36.7, 35.4]}}, "tok": {"64k": {"libero": [25.9, 17.3], "pro": [30.3, 20.9], "dojo": [38.7, 25.0], "lab": [49.2, 38.9]}, "128k": {"libero": [38.5, 22.2], "pro": [45.8, 26.3], "dojo": [52.1, 28.9], "lab": [89.0, 66.3]}, "256k": {"libero": [48.5, 23.0], "pro": [56.2, 26.8], "dojo": [55.1, 28.9], "lab": [143.0, 90.0]}}, "vla": [{"name": "\u03c00.5 (VLA)", "col": "#b4b8be", "v": {"libero": 96.9, "dojo": 6.0, "pro": 53.3, "lab": 28.0}, "note": {}}, {"name": "DreamZero (WAM)", "col": "#d9dcdf", "v": {"libero": 75.1, "dojo": 4.3, "pro": 13.5, "lab": 25.7}, "note": {"pro": "\u2020", "dojo": "\u2021"}}], "eps": {"libero": [2000, 4000], "pro": [1600, 3200], "dojo": [328, 328], "lab": [120, 240]}, "round": {"pear_tok": 3230, "ours_tok": 1359, "ours_tok_median": 454, "pear_tps": 747, "ours_tps": 1054, "raw_tps": 177.14285714285714, "ttft": 0.3, "exec": 0.69}, "water": [{"label": "PEAR-27B, no acceleration", "s": 18.233870967741936, "note": "3.23k tokens per round at 177 tok/s (BF16, no draft model, no custom kernels: 1,054 \u00f7 (3.5 \u00d7 1.7))"}, {"label": "PEAR-27B, accelerated (+DFlash2, megakernel) [1]", "s": 4.323962516733601, "note": "3.23k tokens per round at 747 tok/s (PEAR paper, GB300 + DFlash2 + megakernel)"}, {"label": "+ \u2460 efficient-reasoning post-training", "s": 1.819277108433735, "note": "1.36k tokens per round, same speed"}, {"label": "+ \u2461 multi-token prediction (our drafter)", "s": 1.4339129918689537, "note": "acceptance 3.2 -> 4.06 (estimate: speed scaled by acceptance)"}, {"label": "+ \u2462 deployment optimization (TP2 megakernel)", "s": 1.2893738140417457, "note": "measured fit: 1,054 tok/s at 15k context"}], "hz": [{"b": "libero", "pear": 0.5301256120928252, "ours": 1.3684757205920541}, {"b": "dojo", "pear": 0.3432746656863196, "ours": 0.7828894269572236}], "deadline": {"T": [10, 20, 30, 45, 60, 90, 120, 180, 240, 300], "FlashRobo": [0.6, 17.1, 46.3, 60.4, 66.5, 69.2, 69.5, 69.5, 69.5, 69.5], "PEAR": [0.0, 0.0, 1.8, 14.9, 35.7, 59.8, 68.0, 71.3, 71.3, 71.3], "n_ours": 328, "n_pear": 328}, "ctx": {"series": [{"b": "libero", "fit": [[0, 1076], [4000, 1070], [8000, 1064], [12000, 1058], [16000, 1053], [20000, 1047], [24000, 1041], [28000, 1036], [32000, 1030], [36000, 1025], [40000, 1019], [44000, 1014], [48000, 1009], [52000, 1003], [56000, 998], [60000, 993], [64000, 988], [68000, 983], [72000, 978], [76000, 973], [80000, 968], [84000, 963], [88000, 958], [92000, 954], [96000, 949], [100000, 944], [104000, 940], [108000, 935], [112000, 931], [116000, 926], [120000, 922], [124000, 917], [128000, 913]], "meas": [[2048, 1141], [4096, 1352], [6144, 1162], [8192, 1210], [10240, 1152], [12288, 1089], [14336, 1172], [16384, 977], [18432, 1142], [20480, 909], [22528, 1057], [24576, 952], [26624, 976], [28672, 962], [30720, 887], [32768, 943], [34816, 1077], [36864, 943], [38912, 976], [43008, 1006], [45056, 851], [47104, 892], [49152, 1062], [51200, 947], [53248, 956], [55296, 1006], [57344, 921], [59392, 852], [61440, 942], [63488, 901], [65536, 826]]}, {"b": "pro", "fit": [[0, 1050], [4000, 1044], [8000, 1038], [12000, 1032], [16000, 1027], [20000, 1021], [24000, 1015], [28000, 1010], [32000, 1004], [36000, 999], [40000, 994], [44000, 988], [48000, 983], [52000, 978], [56000, 973], [60000, 968], [64000, 963], [68000, 958], [72000, 953], [76000, 948], [80000, 943], [84000, 938], [88000, 934], [92000, 929], [96000, 924], [100000, 920], [104000, 915], [108000, 911], [112000, 906], [116000, 902], [120000, 897], [124000, 893], [128000, 889]], "meas": [[2048, 1132], [4096, 1137], [6144, 1178], [8192, 1105], [10240, 1123], [12288, 1134], [14336, 1100], [16384, 1053], [18432, 968], [20480, 1137], [22528, 1081], [24576, 987], [26624, 1006], [28672, 909], [30720, 926], [32768, 967], [34816, 955], [36864, 936], [38912, 951], [40960, 936], [43008, 917], [45056, 957], [47104, 946], [49152, 964], [51200, 963], [53248, 900], [55296, 947], [57344, 914], [61440, 924], [63488, 964], [65536, 932], [67584, 883], [69632, 848], [71680, 806]]}, {"b": "dojo", "fit": [[0, 1005], [4000, 999], [8000, 993], [12000, 988], [16000, 982], [20000, 976], [24000, 971], [28000, 965], [32000, 960], [36000, 955], [40000, 949], [44000, 944], [48000, 939], [52000, 934], [56000, 929], [60000, 924], [64000, 919], [68000, 914], [72000, 909], [76000, 904], [80000, 900], [84000, 895], [88000, 890], [92000, 886], [96000, 881], [100000, 877], [104000, 872], [108000, 868], [112000, 863], [116000, 859], [120000, 855], [124000, 851], [128000, 846]], "meas": [[2048, 881], [4096, 930], [6144, 1044], [8192, 1055], [10240, 1029], [12288, 1018], [14336, 979], [16384, 941], [18432, 1054], [20480, 881], [22528, 898], [24576, 907], [26624, 952], [28672, 962], [30720, 952], [32768, 996], [34816, 1025], [36864, 883], [38912, 855], [40960, 1027], [43008, 953], [45056, 840], [47104, 894], [49152, 1096], [51200, 1307], [53248, 865], [55296, 744], [57344, 830], [59392, 1004], [61440, 1005], [63488, 1062]]}, {"b": "lab", "fit": [[0, 1008], [4000, 1002], [8000, 996], [12000, 991], [16000, 985], [20000, 979], [24000, 974], [28000, 968], [32000, 963], [36000, 958], [40000, 952], [44000, 947], [48000, 942], [52000, 937], [56000, 932], [60000, 927], [64000, 922], [68000, 917], [72000, 912], [76000, 907], [80000, 903], [84000, 898], [88000, 893], [92000, 889], [96000, 884], [100000, 880], [104000, 875], [108000, 871], [112000, 866], [116000, 862], [120000, 858], [124000, 854], [128000, 849]], "meas": [[2048, 994], [4096, 1080], [6144, 1112], [8192, 962], [10240, 1016], [12288, 999], [14336, 1010], [16384, 1009], [18432, 1036], [20480, 1014], [22528, 897], [24576, 1005], [26624, 1026], [28672, 917], [30720, 846], [32768, 1037], [34816, 985], [36864, 899], [38912, 958], [40960, 926], [43008, 943], [45056, 956], [47104, 884], [49152, 1054], [51200, 914], [53248, 877], [55296, 931], [57344, 959], [59392, 965], [61440, 843], [63488, 956], [65536, 914], [67584, 853], [69632, 1080], [71680, 915], [73728, 856], [75776, 1142]]}]}, "al": [{"label": "DFlash2 by Inco [12], used in the PEAR paper [1]", "v": 3.2, "k": "base"}, {"label": "DFlash2 retrained by the PEAR team [13]", "v": 4.04, "k": "base"}, {"label": "FlashRobo-27B-DFlash2 (Ours)", "v": 4.06, "k": "ours"}], "al_ctx": {"x": ["0-16k", "16-32k", "32-64k", "64k+"], "y": [4.63, 3.94, 3.71, 3.68], "n": [25666, 9495, 7483, 1979]}, "draft_speedup": {"x": ["<16k", "16-32k", "32-64k", "64k+"], "y": [3.61, 3.22, 2.74, 2.91]}, "step": [{"label": "target model (27B)", "ms": 3.19}, {"label": "draft model", "ms": 0.53}], "launch": {"sg_ms": 8.171368861024034, "mk_ms": 4.610814022578729, "sg_kernels": 1303, "short10": 82.7, "median_us": 4.4}, "e2e": [{"label": "SGLang", "lo": 125, "hi": 155, "k": "est"}, {"label": "SGLang (with DFlash)", "lo": 423, "hi": 534, "k": "base"}, {"label": "FlashRobo megakernel (TP2)", "lo": 803, "hi": 880, "k": "ours"}], "base_libero": [{"m": "\u03c00.5", "v": 96.9, "src": "PEAR paper [1]", "k": "vla"}, {"m": "PEAR-27B", "v": 71.6, "src": "our run, 2,000 episodes", "k": "pear"}, {"m": "FlashRobo-27B (Ours)", "v": 74.3, "src": "our run, 4,000 episodes", "k": "ours"}], "base_pro": [{"m": "\u03c00.5", "v": 53.3, "src": "PEAR paper [1], 2,000 episodes per perturbation", "k": "vla"}, {"m": "PEAR-27B", "v": 62.6, "src": "our run, 1,600 episodes", "k": "pear"}, {"m": "FlashRobo-27B (Ours)", "v": 63.6, "src": "our run, 3,200 episodes", "k": "ours"}], "base_lab": [{"m": "\u03c00.5", "v": 28.0, "src": "RoboLab leaderboard [17]", "k": "vla"}, {"m": "PEAR-27B", "v": 31.7, "src": "our run, 120 episodes", "k": "pear"}, {"m": "FlashRobo-27B (Ours)", "v": 33.3, "src": "our run, 240 episodes", "k": "ours"}]};</script><script src="assets/charts.js"></script>
+<script>(function () { const t = document.getElementById('tagline'); if (!t) return;
+  const fit = () => { const c = getComputedStyle(t.parentElement), w = t.parentElement.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
+    t.style.fontSize = '40px'; const n = t.getBoundingClientRect().width; if (n) t.style.fontSize = (40 * w / n) + 'px'; };
+  fit(); window.addEventListener('resize', fit); if (document.fonts) document.fonts.ready.then(fit); })();
+document.addEventListener('DOMContentLoaded', () => { const hz = Object.values(window.EPS || {}).filter(e => !e.suite || e.suite.startsWith('LIBERO')).map(e => window.epStats(e).avg);
+  document.querySelectorAll('[data-fact="hz"]').forEach(x => { x.textContent = hz.length ? Math.min(...hz).toFixed(1) + '–' + Math.max(...hz).toFixed(1) : ''; }); });</script></body></html>
